@@ -7,20 +7,16 @@
 
 ## 下载
 
-**网盘下载（推荐，国内直连不用翻墙）**
-蓝奏云：https://78916767.lanzout.com/b01i67vcqd 　提取码：**4K**
-
-进去按名字挑，别下错：
+点右侧「**发行版**」，下这四个：
 
 | 文件 | 大小 | 给谁用 |
 | --- | --- | --- |
-| 超清视频工坊.exe | 291MB | Windows 免安装版，双击就用（推荐） |
-| 超清视频工坊_安装包_v1.82.exe | 99MB | Windows 安装包，装完桌面出图标 |
+| VideoStudio_Setup_1.82.exe | 99MB | Windows 用户下这个，双击装 |
+| VideoStudio_1.82_source.zip | 64MB | 源码 + ffmpeg + 编译说明 |
 | VideoStudio_1.82_macos-arm64.app.zip | 27MB | 苹果 M1 / M2 / M3 / M4 |
 | VideoStudio_1.82_macos-intel.app.zip | 29MB | 苹果老 Intel 机器 |
-| VideoStudio_1.82_linux-x64.tar.xz | 117MB | Linux 64 位 |
 
-**这个仓库只放源码。** 程序文件太大（单个 291MB），Gitee 单文件上限 100MB 传不上来，所以成品都放网盘，源码放这里给大家看和学习。
+Linux 版还在补（压缩后仍有 117MB，超过 Gitee 单附件 100MB 上限），做好会放进发行版。
 
 ## 功能
 
@@ -36,9 +32,9 @@
 
 ## 安装
 
-Windows：网盘下载「超清视频工坊.exe」双击即用，或者下安装包装进电脑。
+Windows：下载 `VideoStudio_Setup_1.82.exe` 双击安装。
 macOS：解压 `.app.zip`，把 VideoStudio.app 拖进「应用程序」，第一次右键 → 打开（绕开未签名拦截）。苹果版要先装一次 ffmpeg：`brew install ffmpeg`。
-Linux：`tar -xJf VideoStudio_1.82_linux-x64.tar.xz` → `chmod +x VideoStudio` → `./VideoStudio`（引擎已内置）。
+Linux：下个版本补上。
 
 ## 跨平台版说明
 
