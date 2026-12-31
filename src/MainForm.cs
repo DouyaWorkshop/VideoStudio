@@ -631,16 +631,16 @@ public sealed class MainForm : Form
 
         // ---------------- Card 2: 4K upscale
         Color violetText = Color.FromArgb(190, 172, 255);
-        _card2 = MakeCard(427, IconBadge.BadgeKind.Upscale, "4K 超清重制", "Lanczos 放大 + CAS 细节增强", Theme.Violet, out _tglUpscale, out var b2);
+        _card2 = MakeCard(427, IconBadge.BadgeKind.Upscale, "4K 超清重制", "放大更清楚；清晰度越高越锐，太高会出白边", Theme.Violet, out _tglUpscale, out var b2);
         _body2.AddRange(b2);
 
-        CardLabel(_card2, _body2, "规格", 16, 73, 44, 26, 8.6f, false, Theme.SubText);
+        CardLabel(_card2, _body2, "放大到", 16, 73, 44, 26, 8.6f, false, Theme.SubText);
         _sizePicker = new Picker { Location = new Point(66, 70), Size = new Size(313, 30) };
         _sizePicker.SetItems(new[] { "4K UHD · 3840×2160", "2K · 2560×1440", "1080P · 1920×1080" });
         _card2.Controls.Add(_sizePicker);
         _body2.Add(_sizePicker);
 
-        CardLabel(_card2, _body2, "锐度", 16, 111, 44, 26, 8.6f, false, Theme.SubText);
+        CardLabel(_card2, _body2, "清晰度", 16, 111, 44, 26, 8.6f, false, Theme.SubText);
         _sharpSlider = new AccentSlider { Location = new Point(62, 110), Size = new Size(250, 28), AccentColor = Theme.Violet, Minimum = 0, Maximum = 100, Value = 55 };
         _card2.Controls.Add(_sharpSlider);
         _body2.Add(_sharpSlider);
