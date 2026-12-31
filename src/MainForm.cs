@@ -3,6 +3,7 @@ using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
@@ -227,26 +228,39 @@ public sealed class MainForm : Form
             SetStatus("处理引擎初始化失败：" + ex.Message, Theme.Danger);
         }
 
-        if (_autoUpdateCheck) _ = SilentUpdateCheckAsync();
+        if (_autoUpdateCheck) _ = StartupUpdateCheckAsync();
     }
 
-    // ------------------------------------------------------- 自动更新（GitHub / Gitee / 手动下载页）
+    // ------------------------------------------------------- 自动更新（Gitee / GitHub / 手动下载页）
 
-    private async Task SilentUpdateCheckAsync()
+    /// <summary>启动时自动查一次：有新版本就直接问要不要更新（不再只闷声写在状态栏）。</summary>
+    private async Task StartupUpdateCheckAsync()
     {
         try
         {
             var info = await Updater.CheckAsync(AppVersion.Text, CancellationToken.None);
-            if (info == null) return;
-            PostUi(() =>
-            {
-                if (_processing || IsDisposed) return;
-                SetStatus($"发现新版本 {info.Tag} · 打开「关于」点「检查更新」升级", Theme.Accent);
-            });
+            if (info == null || IsDisposed) return;
+            if (_processing || _updateBusy) return;
+            SetStatus($"发现新版本 {info.Tag} · 打开「关于」点「检查更新」升级", Theme.Accent);
+
+            await Task.Delay(600).ConfigureAwait(true);
+            if (IsDisposed || _processing || _updateBusy) return;
+
+            string flow = info.IsPortable
+                ? "直接替换你现在这个 exe，路径和免安装形态都不变"
+                : (Updater.IsInstalledVersion()
+                    ? "下载安装包并静默安装，装完自动打开新版"
+                    : "自动装成安装版（装到用户目录，桌面这个 exe 不会变）");
+
+            var r = MessageBox.Show(this,
+                $"发现新版本 {info.Tag}（当前 v{AppVersion.Text}）。\n\n更新后会{flow}。\n\n现在更新吗？",
+                "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+
+            if (r == DialogResult.Yes) await CheckUpdateInteractiveAsync();
         }
         catch
         {
-            // 静默检查失败不打扰用户（离线、未配置仓库等）
+            // 启动检查失败不打扰用户（离线、没网、仓库没配好）
         }
     }
 
@@ -274,12 +288,18 @@ public sealed class MainForm : Form
                 return;
             }
 
+            bool installed = Updater.IsInstalledVersion();
             string sizeText = info.Size > 0 ? $"{(info.Size / 1048576.0):F1} MB" : "未知大小";
             string notes = Updater.Truncate(info.Notes ?? "", 600);
+            string flowText = info.IsPortable
+                ? "将下载便携包，解出新版直接替换你现在这个 exe（免安装形态不变）。"
+                : (installed
+                    ? "将下载安装包并静默安装，完成后自动打开新版。"
+                    : "你现在用的是免安装版，这个版本只提供安装包：会自动装成安装版（装到用户目录），桌面这个 exe 不会变。");
             string msg = $"发现新版本 {info.Tag}（当前 v{AppVersion.Text}）\n\n" +
                          (string.IsNullOrWhiteSpace(notes) ? "" : notes + "\n\n") +
                          $"文件：{info.AssetName}\n大小：{sizeText}\n\n" +
-                         (info.IsInstaller ? "将下载安装包并静默安装，完成后自动启动新版。" : "将下载新版本并自动替换重启。") +
+                         flowText +
                          "\n现在更新吗？";
 
             if (MessageBox.Show(this, msg, "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
@@ -300,7 +320,17 @@ public sealed class MainForm : Form
                 });
             }, cts.Token);
 
-            if (info.IsInstaller)
+            if (info.IsPortable)
+            {
+                // 免安装版（也兼容任何形态）：解出新 exe，直接覆盖自身，路径和形态都不变
+                SetStatus("下载完成，正在解出新版程序…", Theme.SubText);
+                string newExe = await Updater.UnpackFromPackAsync(downloaded, info, cts.Token);
+                SetStatus("解好了，正在重启完成更新…", Theme.SubText);
+                Updater.ApplyAndRestart(newExe);
+                _realExit = true;
+                Application.Exit();
+            }
+            else if (info.IsInstaller)
             {
                 SetStatus("下载完成，正在安装…", Theme.SubText);
                 Updater.RunInstaller(downloaded);
@@ -636,7 +666,14 @@ public sealed class MainForm : Form
 
         CardLabel(_card2, _body2, "放大到", 16, 73, 44, 26, 8.6f, false, Theme.SubText);
         _sizePicker = new Picker { Location = new Point(66, 70), Size = new Size(313, 30) };
-        _sizePicker.SetItems(new[] { "4K UHD · 3840×2160", "2K · 2560×1440", "1080P · 1920×1080" });
+        _sizePicker.SetItems(new[]
+        {
+            "8K · 7680×4320（极慢，自动用 H.265）",
+            "4K UHD · 3840×2160",
+            "2K · 2560×1440",
+            "1080P · 1920×1080"
+        });
+        _sizePicker.SelectedIndex = 1;
         _card2.Controls.Add(_sizePicker);
         _body2.Add(_sizePicker);
 
@@ -653,12 +690,12 @@ public sealed class MainForm : Form
 
         // ---------------- Card 3: 120 fps interpolation
         Color skyText = Color.FromArgb(125, 211, 252);
-        _card3 = MakeCard(835, IconBadge.BadgeKind.Fps, "120 帧超分", "运动补偿插帧 · 最高 144 fps", Color.FromArgb(14, 165, 233), out _tglFps, out var b3);
+        _card3 = MakeCard(835, IconBadge.BadgeKind.Fps, "高帧率超分", "运动补偿插帧 · 最高 360 fps（8K 极慢）", Color.FromArgb(14, 165, 233), out _tglFps, out var b3);
         _body3.AddRange(b3);
 
         CardLabel(_card3, _body3, "帧率", 16, 73, 44, 26, 8.6f, false, Theme.SubText);
         _fpsPicker = new Picker { Location = new Point(66, 70), Size = new Size(313, 30) };
-        _fpsPicker.SetItems(new[] { "60 fps", "90 fps", "120 fps", "144 fps" });
+        _fpsPicker.SetItems(FpsItems());
         _fpsPicker.SelectedIndex = 2;
         _card3.Controls.Add(_fpsPicker);
         _body3.Add(_fpsPicker);
@@ -807,8 +844,21 @@ public sealed class MainForm : Form
         _blurSlider.ValueChanged += (s, e) => UpdateBlurLabels();
         _angleSlider.ValueChanged += (s, e) => UpdateBlurLabels();
         _sharpSlider.ValueChanged += (s, e) => UpdateSharpLabel();
-        _sizePicker.SelectedIndexChanged += (s, e) => { UpdateCanvasLabel(); UpdateBlurLabels(); UpdateSummary(); };
-        _fpsPicker.SelectedIndexChanged += (s, e) => { UpdateFpsInfo(); UpdateSummary(); };
+        _sizePicker.SelectedIndexChanged += (s, e) =>
+        {
+            // 8K 只有 H.265 撑得住（H.264 的 level 上限到 4K），选了就自动切过去，不让人白跑一趟
+            if (_sizePicker.SelectedIndex == 0 && _codecPicker != null && _codecPicker.SelectedIndex == 0)
+            {
+                _codecPicker.SelectedIndex = 1;
+                _tipLabel.Text = "8K 必须用 H.265，已经自动把编码格式切过去了（H.264 最大只到 4K）";
+            }
+            UpdateCanvasLabel(); UpdateBlurLabels(); UpdateSummary();
+        };
+        _fpsPicker.SelectedIndexChanged += (s, e) =>
+        {
+            if (_fpsPicker.SelectedIndex == FpsCustomIndex && !_suppressFpsDialog) OpenCustomFpsDialog();
+            UpdateFpsInfo(); UpdateSummary();
+        };
         _fpsQualityPicker.SelectedIndexChanged += (s, e) => { UpdateFpsInfo(); UpdateSummary(); };
         _codecPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
         _accelPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
@@ -886,6 +936,16 @@ public sealed class MainForm : Form
         _preview.Enabled = on;
     }
 
+    private const int FpsCustomIndex = 7;
+    private int _customFps;            // 自定义帧率（0 = 还没设过）
+    private bool _suppressFpsDialog;   // 重建下拉项 / 程序内部改选中时，不要弹自定义框
+
+    private string[] FpsItems()
+    {
+        string custom = _customFps > 0 ? $"自定义 · {_customFps} fps" : "自定义帧率…";
+        return new[] { "60 fps", "90 fps", "120 fps", "144 fps", "165 fps", "185 fps", "240 fps", custom };
+    }
+
     private int TargetFps
     {
         get
@@ -895,8 +955,45 @@ public sealed class MainForm : Form
                 case 0: return 60;
                 case 1: return 90;
                 case 3: return 144;
+                case 4: return 165;
+                case 5: return 185;
+                case 6: return 240;
+                case FpsCustomIndex: return _customFps > 0 ? _customFps : 144;
                 default: return 120;
             }
+        }
+    }
+
+    /// <summary>主显示器当前刷新率（拿不到返回 0）。</summary>
+    private static int DisplayRefreshHz()
+    {
+        try
+        {
+            var dm = new DEVMODE
+            {
+                dmDeviceName = "",
+                dmFormName = "",
+                dmSize = (short)Marshal.SizeOf<DEVMODE>()
+            };
+            if (EnumDisplaySettings(null, -1, ref dm) && dm.dmDisplayFrequency > 1 && dm.dmDisplayFrequency < 1000)
+                return dm.dmDisplayFrequency;
+        }
+        catch { }
+        return 0;
+    }
+
+    /// <summary>
+    /// 帧率上限：默认 360。只有显示器刷新率本身更高、并且装了能硬编的独显，才放宽到显示器刷新率。
+    /// </summary>
+    private int MaxAllowedFps
+    {
+        get
+        {
+            int hz = DisplayRefreshHz();
+            bool discrete = _availableHw != null &&
+                            (_availableHw.Contains("h264_nvenc") || _availableHw.Contains("h264_amf"));
+            if (discrete && hz > 360) return Math.Min(hz, 500);
+            return 360;
         }
     }
 
@@ -904,11 +1001,132 @@ public sealed class MainForm : Form
     {
         switch (_sizePicker.SelectedIndex)
         {
-            case 1: tw = 2560; th = 1440; break;
-            case 2: tw = 1920; th = 1080; break;
-            default: tw = 3840; th = 2160; break;
+            case 0: tw = 7680; th = 4320; break;   // 8K
+            case 2: tw = 2560; th = 1440; break;
+            case 3: tw = 1920; th = 1080; break;
+            default: tw = 3840; th = 2160; break;  // 4K
         }
     }
+
+    private void OpenCustomFpsDialog()
+    {
+        if (_suppressFpsDialog) return;
+        int cap = MaxAllowedFps;
+        int cur = _customFps > 0 ? _customFps : 144;
+        if (cur > cap) cur = cap;
+
+        using var dlg = new Form
+        {
+            Text = "自定义帧率",
+            ClientSize = new Size(430, 216),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Theme.Card,
+            ForeColor = Theme.Text,
+            Font = Theme.F(9f),
+            AutoScaleMode = AutoScaleMode.Dpi
+        };
+
+        Lbl(dlg, "想要多少帧？", 24, 20, 220, 24, 10f, true, Theme.Text);
+        var box = new TextBox
+        {
+            Location = new Point(24, 50),
+            Size = new Size(110, 30),
+            Text = cur.ToString(),
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = Theme.F(11f, true),
+            TextAlign = HorizontalAlignment.Center
+        };
+        dlg.Controls.Add(box);
+        Lbl(dlg, "fps", 140, 50, 50, 30, 10f, false, Theme.SubText);
+
+        int hz = DisplayRefreshHz();
+        string capNote = cap > 360
+            ? $"上限 {cap} fps（检测到显示器 {hz}Hz + 独显，可以突破 360）"
+            : $"上限 360 fps。想再高，要有更高刷新率的显示器和能硬编的独显（现在检测到 {(hz > 0 ? hz + "Hz" : "刷新率读不到")}）。";
+        Lbl(dlg, capNote, 24, 90, 382, 40, 8.4f, false, Theme.SubText);
+
+        var tip = Lbl(dlg, "", 24, 132, 382, 22, 8.4f, true, Theme.Danger);
+        var okBtn = new ModernButton { Text = "确定", Location = new Point(206, 172), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Primary };
+        var cancelBtn = new ModernButton { Text = "取消", Location = new Point(306, 172), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Secondary };
+        dlg.Controls.Add(okBtn);
+        dlg.Controls.Add(cancelBtn);
+        dlg.AcceptButton = null;
+
+        cancelBtn.Click += (s, e) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
+        okBtn.Click += (s, e) =>
+        {
+            if (!int.TryParse(box.Text.Trim(), out int v) || v < 1)
+            {
+                tip.Text = "请填 1 以上的数字";
+                return;
+            }
+            if (v > cap)
+            {
+                tip.Text = cap > 360 ? $"这台机器最多 {cap} fps" : "超过 360 需要更高刷新率的显示器 + 能硬编的独显";
+                return;
+            }
+            _customFps = v;
+            _suppressFpsDialog = true;
+            try
+            {
+                _fpsPicker.SetItems(FpsItems());
+                _fpsPicker.SelectedIndex = FpsCustomIndex;
+            }
+            finally { _suppressFpsDialog = false; }
+            dlg.DialogResult = DialogResult.OK;
+            dlg.Close();
+        };
+
+        if (dlg.ShowDialog(this) != DialogResult.OK)
+        {
+            // 取消就退回 144 fps，别停在一个没数值的「自定义」上
+            _suppressFpsDialog = true;
+            try { _fpsPicker.SelectedIndex = 3; } finally { _suppressFpsDialog = false; }
+        }
+        UpdateFpsInfo();
+        UpdateSummary();
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct DEVMODE
+    {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
 
     private bool IsCustomRange => _rangePicker.SelectedIndex == RangeCustomIndex;
 
@@ -1850,7 +2068,7 @@ public sealed class MainForm : Form
         _angleSlider.Value = 0;
 
         _tglUpscale.Checked = true;
-        _sizePicker.SelectedIndex = 0;
+        _sizePicker.SelectedIndex = 1;   // 4K（0 是 8K）
         _sharpSlider.Value = 55;
 
         _tglFps.Checked = true;
@@ -2480,11 +2698,17 @@ public sealed class MainForm : Form
             _blurSlider.Value = Int("blurStrength", _blurSlider.Value, _blurSlider.Minimum, _blurSlider.Maximum);
             _angleSlider.Value = Int("blurAngle", _angleSlider.Value, _angleSlider.Minimum, _angleSlider.Maximum);
             _tglUpscale.Checked = Bool("upOn", true);
-            _sizePicker.SelectedIndex = Int("sizeIdx", _sizePicker.SelectedIndex, 0, 2);
+            // 1.89 起把 8K 插到第一位：老配置的 0/1/2（4K/2K/1080P）要 +1，不然会被当成 8K
+            int sizeIdx = Int("sizeIdx", 1, 0, 3);
+            if (!map.ContainsKey("sizemap2") && map.ContainsKey("sizeidx")) sizeIdx = Math.Min(3, sizeIdx + 1);
+            _sizePicker.SelectedIndex = sizeIdx;
             _sharpSlider.Value = Int("sharp", _sharpSlider.Value, _sharpSlider.Minimum, _sharpSlider.Maximum);
             _tglFps.Checked = Bool("fpsOn", true);
             _grayPicker.SelectedIndex = Int("grayStyle", Bool("grayOn", false) ? 1 : 0, 0, 6);
-            _fpsPicker.SelectedIndex = Int("fpsIdx", _fpsPicker.SelectedIndex, 0, 3);
+            _fpsPicker.SetItems(FpsItems());
+            _customFps = Int("customFps", _customFps, 1, 500);
+            _fpsPicker.SetItems(FpsItems());
+            _fpsPicker.SelectedIndex = Int("fpsIdx", _fpsPicker.SelectedIndex, 0, 7);
             _fpsQualityPicker.SelectedIndex = Int("fpsqIdx", _fpsQualityPicker.SelectedIndex, 0, 2);
             _codecPicker.SelectedIndex = Int("codecIdx", _codecPicker.SelectedIndex, 0, 1);
             _accelPicker.SelectedIndex = Int("accelIdx", _accelPicker.SelectedIndex, 0, 4);
@@ -2589,10 +2813,12 @@ public sealed class MainForm : Form
                 "blurAngle=" + _angleSlider.Value,
                 "upOn=" + _tglUpscale.Checked,
                 "sizeIdx=" + _sizePicker.SelectedIndex,
+                "sizeMap2=1",
                 "sharp=" + _sharpSlider.Value,
                 "fpsOn=" + _tglFps.Checked,
                 "grayStyle=" + _grayPicker.SelectedIndex,
                 "fpsIdx=" + _fpsPicker.SelectedIndex,
+                "customFps=" + _customFps,
                 "fpsqIdx=" + _fpsQualityPicker.SelectedIndex,
                 "codecIdx=" + _codecPicker.SelectedIndex,
                 "accelIdx=" + _accelPicker.SelectedIndex,
