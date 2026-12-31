@@ -11,7 +11,7 @@
 
 | 文件 | 大小 | 给谁用 |
 | --- | --- | --- |
-| VideoStudio_Setup_1.82.exe | 99MB | Windows 用户下这个，双击装 |
+| VideoStudio_Setup_1.83.exe | 99MB | Windows 用户下这个，双击装 |
 | VideoStudio_1.82_source.zip | 64MB | 源码 + ffmpeg + 编译说明 |
 | VideoStudio_1.82_macos-arm64.app.zip | 27MB | 苹果 M1 / M2 / M3 / M4 |
 | VideoStudio_1.82_macos-intel.app.zip | 29MB | 苹果老 Intel 机器 |
@@ -28,11 +28,11 @@ Linux 版还在补（压缩后仍有 117MB，超过 Gitee 单附件 100MB 上限
 - 码率最高 240Mbps（CBR，按 12GB 单文件上限保护）
 - 黑白灰阶、字幕、水印、剪辑、格式转换（MP4/MKV/WebM/AVI/GIF/MP3）
 - 一键重置设置，不乱调就能回到默认
-- 自动检查更新（走 GitHub Releases，含 sha256 校验；网盘版可手动换新）
+- 自动检查更新（默认走 Gitee Releases，一键下载并安装新版）
 
 ## 安装
 
-Windows：下载 `VideoStudio_Setup_1.82.exe` 双击安装。
+Windows：下载 `VideoStudio_Setup_1.83.exe` 双击安装。
 macOS：解压 `.app.zip`，把 VideoStudio.app 拖进「应用程序」，第一次右键 → 打开（绕开未签名拦截）。苹果版要先装一次 ffmpeg：`brew install ffmpeg`。
 Linux：下个版本补上。
 
@@ -62,10 +62,11 @@ Windows 10/11，x64。有 Intel 核显可开启 QSV 硬件加速，没有也能�
 ## 版本
 
 两位小数版本号：修一个小 bug +0.01，修一个大 bug +0.10，加一个小功能 +0.01，加一个大功能 +0.10。
-当前 v1.82。
+当前 v1.83。
 
 ### 更新记录
 
+- v1.83 自动更新默认改走 Gitee（GitHub 仓库被停号，检查更新只会 404）；旧配置在启动时自动迁移
 - v1.82 新增杜比 5.1 音轨（E-AC-3 / 48kHz / 6 声道 / 640kbps），B站投稿可开杜比音效；处理核心改为不依赖操作系统（macOS / Linux 跨平台版在做）
 - v1.81 处理中还能点在线下载/改输出格式、拖新视频进来（界面状态会跟跑着的任务对不上）；两个实例同时启动争抢解包 ffmpeg；自动更新选资产明确优先免安装单文件
 - v1.78 新增设置里「恢复默认」，一键把全部参数拉回出厂值
