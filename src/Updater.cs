@@ -32,10 +32,10 @@ public sealed class UpdateInfo
 public static class Updater
 {
     /// <summary>默认设置（第一次运行没配置时就用这些）。</summary>
-    public static UpdateKind Kind = UpdateKind.GitHub;
-    public static string Repo = "";
+    public static UpdateKind Kind = UpdateKind.Gitee;
+    public static string Repo = "liyuanzhi520/VideoStudio";
     /// <summary>手动下载页（比如蓝奏云文件夹），配置后可在「检查更新」里一键打开。</summary>
-    public static string DownloadPage = "";
+    public static string DownloadPage = "https://gitee.com/liyuanzhi520/VideoStudio/releases";
 
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
