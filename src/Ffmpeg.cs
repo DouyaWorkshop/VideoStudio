@@ -1331,7 +1331,7 @@ public static class FfmpegService
     // 音效预设：1~9，曲线为独立编写的 ffmpeg 均衡/环绕/混响/激励组合（非照搬播放器）
     private static string BuildPresetFilter(int id) => id switch
     {
-        1 => "stereowiden=delay=20:feedback=0.3:crossfeed=0.3:drymix=0.8,haas,equalizer=f=3000:t=q:w=1.4:g=1.2", // 3D 环绕
+        1 => "stereowiden=delay=28:feedback=0.45:crossfeed=0.5:drymix=0.72,haas=side_gain=1.4:left_delay=8:right_delay=11:middle_source=mid,extrastereo=m=1.3,aecho=0.85:0.5:45|95:0.2|0.12,equalizer=f=3000:t=q:w=1.4:g=1.0,volume=1.15,alimiter=limit=0.95", // 3D 环绕（强）
         2 => "lowshelf=g=6:f=200,bass=g=4:f=90,equalizer=f=200:t=q:w=1.2:g=-2,treble=g=-2:f=10000",          // 超重低音
         3 => "aecho=0.8:0.7:40:0.3,equalizer=f=1000:t=q:w=1.2:g=2,equalizer=f=3000:t=q:w=1.5:g=1",          // 浴室
         4 => "aecho=0.8:0.6:80:0.4,equalizer=f=2000:t=q:w=1.5:g=1.5,aexciter=amount=1.5:drive=3:freq=9000:blend=1", // 音乐厅
