@@ -1,5 +1,5 @@
 #define MyAppName "超清视频工坊"
-#define MyAppVersion "1.83"
+#define MyAppVersion "1.94"
 #define MyAppExe "VideoStudio.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ DefaultDirName={autopf}\VideoStudio
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=installer
-OutputBaseFilename=超清视频工坊_安装包_v1.83
+OutputBaseFilename=超清视频工坊_安装包_v1.94
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -24,7 +24,8 @@ SetupIconFile=src\app.ico
 Name: "chinesesimp"; MessagesFile: "installer\ChineseSimplified.isl"
 
 [Files]
-Source: "publish\VideoStudio.exe"; DestDir: "{app}"; Flags: ignoreversion
+; 现在装的是文件夹版（不再是 291MB 的单文件 exe）：启动不用先自解压，点开就是窗口
+Source: "publish_dir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
