@@ -422,8 +422,22 @@ public static class Updater
 
         string exe = Path.Combine(outDir, "VideoStudio.exe");
         var fi = new FileInfo(exe);
-        if (!fi.Exists || fi.Length < 1_000_000)
+        // 文件夹版主程序本身只有约 190KB（依赖 dll 都在旁边），不能再按 1MB 判活；
+        // 改看：文件存在、大于 40KB、开头是 MZ 头，单文件版和文件夹版都能认出来。
+        if (!fi.Exists || fi.Length < 40960)
             throw new InvalidOperationException("便携更新包没有解出可用的程序文件，已放弃本次更新。");
+        try
+        {
+            using var fs = fi.OpenRead();
+            var head = new byte[2];
+            if (fs.Read(head, 0, 2) != 2 || head[0] != 'M' || head[1] != 'Z')
+                throw new InvalidOperationException("便携更新包解出的程序文件已损坏，已放弃本次更新。");
+        }
+        catch (InvalidOperationException) { throw; }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException("便携更新包解出的程序文件读取失败：" + ex.Message, ex);
+        }
         return exe;
     }
 
@@ -432,12 +446,39 @@ public static class Updater
     {
         try
         {
-            using var uninstall = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(
-                @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B7E3F2A1-6C4A-4D9E-9F2A-3D5B7C8E9001}_is1");
-            if (uninstall?.GetValue("InstallLocation") is string dir && !string.IsNullOrWhiteSpace(dir))
+            // 安装目录可能写在 HKCU，也可能写在 HKLM（或 32 位兼容节点），四处都要查，
+            // 只查 HKCU 会漏掉装到 Program Files 的情况，装完拉不起新版。
+            foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
             {
-                string exe = Path.Combine(dir, "VideoStudio.exe");
-                if (File.Exists(exe)) return exe;
+                foreach (var root in new[]
+                {
+                    @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                    @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+                })
+                {
+                    try
+                    {
+                        using var k = hive.OpenSubKey(root + @"\{B7E3F2A1-6C4A-4D9E-9F2A-3D5B7C8E9001}_is1");
+                        if (k == null) continue;
+
+                        string dir = k.GetValue("InstallLocation") as string;
+                        if (string.IsNullOrWhiteSpace(dir))
+                        {
+                            // 兜底：InstallLocation 空时，从 DisplayIcon 里抠出 exe 所在目录
+                            var icon = k.GetValue("DisplayIcon") as string;
+                            if (!string.IsNullOrWhiteSpace(icon))
+                            {
+                                var raw = icon.Trim().Trim('"').Split(',')[0];
+                                if (!string.IsNullOrWhiteSpace(raw)) dir = Path.GetDirectoryName(raw);
+                            }
+                        }
+                        if (string.IsNullOrWhiteSpace(dir)) continue;
+
+                        string exe = Path.Combine(dir, "VideoStudio.exe");
+                        if (File.Exists(exe)) return exe;
+                    }
+                    catch { }
+                }
             }
         }
         catch { }
