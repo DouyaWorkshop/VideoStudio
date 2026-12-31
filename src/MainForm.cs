@@ -709,7 +709,7 @@ public sealed class MainForm : Form
 
         _fpsInfoLabel = CardLabel(_card3, _body3, "选择视频后显示帧率变化", 16, 148, 363, 28, 8.8f, true, skyText, ContentAlignment.MiddleLeft);
         _fpsHint = CardLabel(_card3, _body3,
-            "极速帧混合：相邻帧叠化，速度快、画面顺滑，快速运动有轻微重影。运动补偿：分析运动生成中间帧，最自然但很慢（720P 约 1 分钟/秒，1080P 更久）。",
+            FpsHintBase,
             16, 188, 363, 88, 8.1f, false, Theme.SubText);
 
         // ---------------- Export settings（两行：编码/HDR/范围 + 码率/音频）
@@ -937,6 +937,7 @@ public sealed class MainForm : Form
     }
 
     private const int FpsCustomIndex = 7;
+    private const string FpsHintBase = "极速帧混合：相邻帧叠化，速度快、画面顺滑，快速运动有轻微重影。运动补偿：分析运动生成中间帧，最自然但很慢（720P 约 1 分钟/秒，1080P 更久）。";
     private int _customFps;            // 自定义帧率（0 = 还没设过）
     private bool _suppressFpsDialog;   // 重建下拉项 / 程序内部改选中时，不要弹自定义框
 
@@ -1012,13 +1013,14 @@ public sealed class MainForm : Form
     {
         if (_suppressFpsDialog) return;
         int cap = MaxAllowedFps;
+        int hz = DisplayRefreshHz();   // 打开时重新检测一次，换过显示器也能对上
         int cur = _customFps > 0 ? _customFps : 144;
         if (cur > cap) cur = cap;
 
         using var dlg = new Form
         {
             Text = "自定义帧率",
-            ClientSize = new Size(430, 216),
+            ClientSize = new Size(430, 268),
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
@@ -1029,10 +1031,10 @@ public sealed class MainForm : Form
             AutoScaleMode = AutoScaleMode.Dpi
         };
 
-        Lbl(dlg, "想要多少帧？", 24, 20, 220, 24, 10f, true, Theme.Text);
+        Lbl(dlg, "想要多少帧？", 24, 18, 220, 24, 10f, true, Theme.Text);
         var box = new TextBox
         {
-            Location = new Point(24, 50),
+            Location = new Point(24, 46),
             Size = new Size(110, 30),
             Text = cur.ToString(),
             BorderStyle = BorderStyle.FixedSingle,
@@ -1040,33 +1042,77 @@ public sealed class MainForm : Form
             TextAlign = HorizontalAlignment.Center
         };
         dlg.Controls.Add(box);
-        Lbl(dlg, "fps", 140, 50, 50, 30, 10f, false, Theme.SubText);
+        Lbl(dlg, "fps", 140, 46, 50, 30, 10f, false, Theme.SubText);
 
-        int hz = DisplayRefreshHz();
+        // 自动检测到的显示器刷新率，直接摆在最显眼的位置
+        Lbl(dlg, hz > 0 ? $"自动检测：你这台显示器是 {hz} Hz" : "自动检测：读不到显示器刷新率（远程桌面或虚拟机），按你自己判断填",
+            24, 82, 382, 20, 9f, true, hz > 0 ? Theme.Text : Theme.SubText);
+
         string capNote = cap > 360
             ? $"上限 {cap} fps（检测到显示器 {hz}Hz + 独显，可以突破 360）"
-            : $"上限 360 fps。想再高，要有更高刷新率的显示器和能硬编的独显（现在检测到 {(hz > 0 ? hz + "Hz" : "刷新率读不到")}）。";
-        Lbl(dlg, capNote, 24, 90, 382, 40, 8.4f, false, Theme.SubText);
+            : "上限 360 fps。想再高，要有更高刷新率的显示器和能硬编的独显。";
+        Lbl(dlg, capNote, 24, 106, 382, 34, 8.4f, false, Theme.SubText);
 
-        var tip = Lbl(dlg, "", 24, 132, 382, 22, 8.4f, true, Theme.Danger);
-        var okBtn = new ModernButton { Text = "确定", Location = new Point(206, 172), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Primary };
-        var cancelBtn = new ModernButton { Text = "取消", Location = new Point(306, 172), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Secondary };
+        var tip = Lbl(dlg, "", 24, 142, 382, 48, 8.4f, true, Theme.Danger);
+        var okBtn = new ModernButton { Text = "确定", Location = new Point(206, 214), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Primary };
+        var cancelBtn = new ModernButton { Text = "取消", Location = new Point(306, 214), Size = new Size(96, 32), Kind = ModernButton.ButtonKind.Secondary };
         dlg.Controls.Add(okBtn);
         dlg.Controls.Add(cancelBtn);
         dlg.AcceptButton = null;
+
+        // 一边填一边检查：超显示器刷新率变黄的提醒，真不能填的才是红的
+        Action validate = () =>
+        {
+            string t = box.Text.Trim();
+            if (!int.TryParse(t, out int v) || v < 1)
+            {
+                tip.ForeColor = Theme.Danger;
+                tip.Text = "请填 1 以上的数字";
+                return;
+            }
+            if (v > cap)
+            {
+                tip.ForeColor = Theme.Danger;
+                tip.Text = cap > 360 ? $"这台机器最多 {cap} fps" : "最多 360 fps，想更高要有更高刷新率的显示器 + 能硬编的独显";
+                return;
+            }
+            if (hz > 0 && v > hz)
+            {
+                tip.ForeColor = Theme.Warn;
+                tip.Text = $"比你显示器（{hz}Hz）高：屏幕显示不出这么多帧，自己看会有点重复、发颤。导出没问题。";
+                return;
+            }
+            tip.ForeColor = Theme.SubText;
+            tip.Text = hz > 0 ? $"和显示器（{hz}Hz）对得上 ✓" : "刷新率读不到，按你的判断填";
+        };
+        box.TextChanged += (s, e) => validate();
+        validate();
 
         cancelBtn.Click += (s, e) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
         okBtn.Click += (s, e) =>
         {
             if (!int.TryParse(box.Text.Trim(), out int v) || v < 1)
             {
+                tip.ForeColor = Theme.Danger;
                 tip.Text = "请填 1 以上的数字";
                 return;
             }
             if (v > cap)
             {
+                tip.ForeColor = Theme.Danger;
                 tip.Text = cap > 360 ? $"这台机器最多 {cap} fps" : "超过 360 需要更高刷新率的显示器 + 能硬编的独显";
                 return;
+            }
+            // 超过显示器刷新率不拦，只明确提醒一次，由用户决定
+            if (hz > 0 && v > hz)
+            {
+                var r = MessageBox.Show(dlg,
+                    $"你这台显示器只有 {hz}Hz，{v} fps 在它上面显示不出来。\r\n\r\n" +
+                    $"自己看会觉得有点重复、发颤；导出本身没问题，放到高刷新率的设备上才看得出差别。\r\n\r\n" +
+                    $"还是按 {v} fps 导出？",
+                    "超过显示器刷新率",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                if (r != DialogResult.Yes) return;
             }
             _customFps = v;
             _suppressFpsDialog = true;
@@ -1593,11 +1639,36 @@ public sealed class MainForm : Form
             _canvasLabel.Text = $"输出画布：{cw} × {ch}（保持原比例）";
     }
 
+    /// <summary>
+    /// 选的帧率超过这台显示器刷新率时的提醒语（只提醒，不改用户的选择 —— 导出照样按选的帧率来）。
+    /// 刷新率读不到（远程桌面 / 虚拟机）就不提醒。
+    /// </summary>
+    private string MonitorOverNote(int fps)
+    {
+        int hz = DisplayRefreshHz();
+        if (hz <= 0 || fps <= hz) return "";
+        return $"⚠ 你选的 {fps} fps 比显示器（{hz}Hz）高：屏幕本身显示不出这么多帧，自己看会觉得有点重复、发颤。导出照样按 {fps} fps 存，放到高刷新率的设备上才看得出差别。";
+    }
+
     private void UpdateFpsInfo()
     {
+        int target = TargetFps;
+        string over = _tglFps.Checked ? MonitorOverNote(target) : "";
+
+        // 说明区平时是插帧方式的说明；超过显示器刷新率时在最上面顶一条黄色提醒
+        if (_fpsHint != null)
+        {
+            _fpsHint.Text = over.Length > 0 ? over + "\r\n" + FpsHintBase : FpsHintBase;
+            _fpsHint.ForeColor = over.Length > 0 ? Theme.Warn : Theme.SubText;
+        }
+
         if (_info == null)
         {
-            _fpsInfoLabel.Text = "选择视频后显示帧率变化";
+            int hzNow = DisplayRefreshHz();
+            string hzText = hzNow > 0 ? $"显示器 {hzNow}Hz" : "刷新率读不到";
+            _fpsInfoLabel.Text = over.Length > 0
+                ? $"输出 {target} fps（比显示器快，自己看没效果）"
+                : $"{hzText} · 选择视频后显示帧率变化";
             return;
         }
         if (!_tglFps.Checked)
@@ -1605,7 +1676,6 @@ public sealed class MainForm : Form
             _fpsInfoLabel.Text = $"保持源帧率 {_info.FpsText}";
             return;
         }
-        int target = TargetFps;
         double src = _info.Fps;
         if (target > src + 0.05)
         {
