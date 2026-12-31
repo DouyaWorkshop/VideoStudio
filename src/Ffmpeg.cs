@@ -565,6 +565,42 @@ public static class FfmpegService
     public static async Task<bool> ProbeQsvAsync(string ffmpeg) =>
         await ProbeEncoderAsync(ffmpeg, "h264_qsv").ConfigureAwait(false);
 
+    private static string HwCachePath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoStudio", "hwcache.txt");
+
+    /// <summary>
+    /// 上次探测到的硬件编码器（引擎文件没换过就直接用，省掉每次启动连开三个 ffmpeg 进程的几秒）。
+    /// 返回 null 表示没缓存或缓存失效，需要重新探测。
+    /// </summary>
+    public static HashSet<string> LoadHwCache(string ffmpeg)
+    {
+        try
+        {
+            string p = HwCachePath;
+            if (!File.Exists(p)) return null;
+            string key = new FileInfo(ffmpeg).Length.ToString();
+            string line = File.ReadAllText(p).Trim();
+            if (!line.StartsWith(key + "|", StringComparison.Ordinal)) return null;
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in line.Substring(key.Length + 1).Split(',', StringSplitOptions.RemoveEmptyEntries))
+                set.Add(s.Trim());
+            return set;
+        }
+        catch { return null; }
+    }
+
+    public static void SaveHwCache(string ffmpeg, IEnumerable<string> available)
+    {
+        try
+        {
+            string p = HwCachePath;
+            Directory.CreateDirectory(Path.GetDirectoryName(p));
+            string key = new FileInfo(ffmpeg).Length.ToString();
+            File.WriteAllText(p, key + "|" + string.Join(",", available ?? Array.Empty<string>()));
+        }
+        catch { }
+    }
+
     public static async Task<bool> ProbeEncoderAsync(string ffmpeg, string encoder)
     {
         string args = $"-hide_banner -loglevel error -f lavfi -i color=black:s=256x144:r=30:d=0.2 -c:v {encoder} -global_quality 25 -f null -";
