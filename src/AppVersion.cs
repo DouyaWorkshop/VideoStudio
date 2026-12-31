@@ -32,11 +32,12 @@
 ///   1.80  修复：处理中把新视频拖进来会顶掉当前片的界面信息                                  小 bug
 ///   1.81  修复：两个工坊同时启动时争抢解包 ffmpeg，第二个会报「处理引擎不可用」              小 bug
 ///   1.82  新增：杜比 5.1 音轨（E-AC-3 / 48kHz / 6 声道 / 640k），B站投稿能开杜比音效         小功能
+///   1.83  修复：自动更新改默认走 Gitee（GitHub 仓库被停号，检查更新只会 404）                 小 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 182;
+    public const int Code = 183;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
