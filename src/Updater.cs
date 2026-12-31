@@ -21,6 +21,8 @@ public sealed class UpdateInfo
     public int Version;
     /// <summary>资产是安装包（跑静默安装）还是裸 exe（直接覆盖自身）。</summary>
     public bool IsInstaller;
+    /// <summary>便携更新包：免安装版下载它，解出新 exe 后覆盖自身，保持免安装形态。</summary>
+    public bool IsPortable;
     /// <summary>GitHub 给的 sha256 摘要（形如 "sha256:abcd..."），用于下载后校验。</summary>
     public string Digest = "";
 }
@@ -105,8 +107,10 @@ public static class Updater
 
         if (root.TryGetProperty("assets", out var assets))
         {
-            // 优先取免安装单文件（直接覆盖自身，不改变用户的安装形态）；
-            // 只有没有 portable 资产时才退回安装包（走静默安装）。同类里取体积大的那个。
+            // 先搞清楚自己是什么形态：
+            //   安装版（从安装目录启动）→ 优先挑安装包，走静默安装
+            //   免安装版（exe 自己放着跑）→ 优先挑便携包，解出新 exe 覆盖自身，路径不变
+            bool installed = IsInstalledVersion();
             foreach (var a in assets.EnumerateArray())
             {
                 string name = a.TryGetProperty("name", out var n) ? (n.GetString() ?? "") : "";
@@ -114,19 +118,21 @@ public static class Updater
                 string url2 = a.TryGetProperty("browser_download_url", out var u) ? (u.GetString() ?? "") : "";
                 long size = a.TryGetProperty("size", out var s) && s.TryGetInt64(out long sz) ? sz : 0;
                 if (string.IsNullOrEmpty(url2)) continue;
-                bool isInstaller = name.Contains("安装包") || name.Contains("setup", StringComparison.OrdinalIgnoreCase)
-                                   || name.Contains("install", StringComparison.OrdinalIgnoreCase);
                 bool isPortable = name.Contains("portable", StringComparison.OrdinalIgnoreCase);
-                bool curPortable = info.AssetName.Contains("portable", StringComparison.OrdinalIgnoreCase);
+                bool isInstaller = !isPortable && (name.Contains("安装包") || name.Contains("setup", StringComparison.OrdinalIgnoreCase)
+                                   || name.Contains("install", StringComparison.OrdinalIgnoreCase));
+                bool wantMatch = installed ? isInstaller : isPortable;
+                bool curMatch = installed ? info.IsInstaller : info.IsPortable;
                 bool better = info.AssetUrl.Length == 0
-                              || (isPortable && !curPortable)
-                              || (isPortable == curPortable && size > info.Size);
+                              || (wantMatch && !curMatch)
+                              || (wantMatch == curMatch && size > info.Size);
                 if (better)
                 {
                     info.AssetName = name;
                     info.AssetUrl = url2;
                     info.Size = size;
                     info.IsInstaller = isInstaller;
+                    info.IsPortable = isPortable;
                     info.Digest = a.TryGetProperty("digest", out var dg) ? (dg.GetString() ?? "") : "";
                 }
             }
@@ -248,7 +254,7 @@ public static class Updater
 
     /// <summary>
     /// 静默安装安装包：先等本程序退出（3 秒），再跑安装包，
-    /// 装完由安装包自己的 [Run] 段把新版启动起来（iss 里已去掉 skipifsilent）。
+    /// 装完自己把新版启起来（静默安装时 Inno 的 postinstall 不会执行，必须脚本里补这一步）。
     /// </summary>
     public static void RunInstaller(string installerPath)
     {
@@ -259,6 +265,15 @@ public static class Updater
         sb.AppendLine("$ErrorActionPreference = 'SilentlyContinue'");
         sb.AppendLine("Start-Sleep -Seconds 3");
         sb.AppendLine("Start-Process -FilePath " + q + " -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOCANCEL','/SP-' -Wait");
+        sb.AppendLine("$exe = ''");
+        sb.AppendLine("foreach ($k in @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{B7E3F2A1-6C4A-4D9E-9F2A-3D5B7C8E9001}_is1','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{B7E3F2A1-6C4A-4D9E-9F2A-3D5B7C8E9001}_is1')) {");
+        sb.AppendLine("  $p = Get-ItemProperty -Path $k -ErrorAction SilentlyContinue");
+        sb.AppendLine("  if ($p.InstallLocation) { $c = Join-Path $p.InstallLocation 'VideoStudio.exe'; if (Test-Path -LiteralPath $c) { $exe = $c; break } }");
+        sb.AppendLine("}");
+        sb.AppendLine("if ($exe -eq '') {");
+        sb.AppendLine("  $c = Join-Path $env:LOCALAPPDATA 'Programs\\VideoStudio\\VideoStudio.exe'; if (Test-Path -LiteralPath $c) { $exe = $c }");
+        sb.AppendLine("}");
+        sb.AppendLine("if ($exe -ne '') { Start-Process -FilePath $exe }");
         sb.AppendLine("Remove-Item -LiteralPath $PSCommandPath -Force");
         File.WriteAllText(ps1, sb.ToString(), new UTF8Encoding(true));
 
@@ -269,6 +284,81 @@ public static class Updater
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden
         });
+    }
+
+    /// <summary>
+    /// 当前程序是不是「安装版」：从安装目录启动（有对应卸载项）就算安装版，
+    /// 否则就是用户自己放着的免安装 exe。
+    /// </summary>
+    public static bool IsInstalledVersion()
+    {
+        try
+        {
+            string cur = Environment.ProcessPath ?? Application.ExecutablePath;
+            if (string.IsNullOrEmpty(cur)) return false;
+            string curDir = (Path.GetDirectoryName(Path.GetFullPath(cur)) ?? "").TrimEnd('\\');
+
+            foreach (var hive in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+            {
+                foreach (var root in new[]
+                {
+                    @"Software\Microsoft\Windows\CurrentVersion\Uninstall",
+                    @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"
+                })
+                {
+                    try
+                    {
+                        using var k = hive.OpenSubKey(root + @"\{B7E3F2A1-6C4A-4D9E-9F2A-3D5B7C8E9001}_is1");
+                        if (k?.GetValue("InstallLocation") is string dir && !string.IsNullOrWhiteSpace(dir))
+                        {
+                            string d = (Path.GetFullPath(dir) ?? "").TrimEnd('\\');
+                            if (string.Equals(d, curDir, StringComparison.OrdinalIgnoreCase)) return true;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 兜底：装在常见的安装目录下也当安装版
+            string low = curDir.ToLowerInvariant();
+            if (low.Contains(@"\appdata\local\programs\") || low.Contains(@"\program files")) return true;
+            return false;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 免安装版的更新：把已下载的便携包（Inno 便携解包器）静默解到临时目录，
+    /// 返回解出来的 VideoStudio.exe 路径；调用方再用 ApplyAndRestart 覆盖自身。
+    /// </summary>
+    public static async Task<string> UnpackFromPackAsync(string packPath, UpdateInfo info, CancellationToken ct)
+    {
+        string outDir = Path.Combine(Path.GetTempPath(), "vsport_" + (info.Version > 0 ? info.Version.ToString() : "new"));
+        try { if (Directory.Exists(outDir)) Directory.Delete(outDir, true); } catch { }
+        Directory.CreateDirectory(outDir);
+
+        var psi = new ProcessStartInfo(packPath,
+            "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /NOCANCEL /NOICONS /SP- /DIR=\"" + outDir + "\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+
+        using var p = Process.Start(psi) ?? throw new InvalidOperationException("无法启动便携更新包。");
+        using var reg = ct.Register(() => { try { if (!p.HasExited) p.Kill(true); } catch { } });
+        bool exited = await Task.Run(() => p.WaitForExit(240000), ct).ConfigureAwait(false);
+        if (!exited)
+        {
+            try { p.Kill(true); } catch { }
+            throw new InvalidOperationException("便携更新包解压超时（4 分钟）。");
+        }
+
+        string exe = Path.Combine(outDir, "VideoStudio.exe");
+        var fi = new FileInfo(exe);
+        if (!fi.Exists || fi.Length < 1_000_000)
+            throw new InvalidOperationException("便携更新包没有解出可用的程序文件，已放弃本次更新。");
+        return exe;
     }
 
     /// <summary>安装完后找到安装目录里的 exe 并启动（Inno Setup 的 uninstall 键）。</summary>
