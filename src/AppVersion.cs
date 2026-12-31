@@ -44,11 +44,12 @@ namespace VideoStudio;
 ///   1.92  优化：改成文件夹版（不再是 291MB 单文件，点开直接出窗口）；硬件编码器探测结果缓存复用，不再每次启动都连开三个 ffmpeg   小功能
 ///   1.93  修复：检查更新老是 403 更新失败（Gitee 接口限流）——改走仓库里的普通文件查版本，不再走容易被限流的接口   大 bug
 ///   1.94  修复：便携更新包解出的主程序按 1MB 判活，文件夹版主程序只有约 190KB 会被误判成失败；安装后找新版 exe 只查了 HKCU，装到 Program Files 时拉不起新版   小 bug
+///   1.95  修复：打开设置点保存，会把已经选好的「自定义片段」重置成预设档（设置框的范围下拉没有自定义这一项），自定义起止时间被绕过   小 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 194;
+    public const int Code = 195;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
