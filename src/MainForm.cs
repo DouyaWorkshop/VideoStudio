@@ -747,7 +747,7 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "黑白风格", 550, 52, 140, 16, 8f, false, Theme.SubText);
         _grayPicker = new Picker { Location = new Point(550, 68), Size = new Size(140, 30) };
-        _grayPicker.SetItems(new[] { "关闭 · 原色", "自然黑白", "高级灰 · 柔和", "硬朗 · 高对比", "胶片 · 颗粒暗角", "暖调 · 棕褐" });
+        _grayPicker.SetItems(new[] { "关闭 · 原色", "自然黑白", "高级灰 · 柔和", "硬朗 · 高对比", "浓郁黑白", "胶片 · 颗粒暗角", "暖调 · 棕褐" });
         _grayPicker.SelectedIndex = 0;
         _grayPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
         exportCard.Controls.Add(_grayPicker);
@@ -2147,7 +2147,7 @@ public sealed class MainForm : Form
             FpsEnabled = _tglFps.Checked,
             TargetFps = TargetFps,
             FpsQuality = (FpsQuality)Math.Clamp(_fpsQualityPicker.SelectedIndex, 0, 2),
-            GrayStyle = (GrayStyle)Math.Clamp(_grayPicker.SelectedIndex, 0, 5),
+            GrayStyle = (GrayStyle)Math.Clamp(_grayPicker.SelectedIndex, 0, 6),
             Codec = hdr10 ? EncodeCodec.HEVC : (_codecPicker.SelectedIndex == 1 ? EncodeCodec.HEVC : EncodeCodec.H264),
             OutputFormat = FormatFromIndex(_formatPicker.SelectedIndex),
             Accel = _accelPicker.SelectedIndex switch
@@ -2456,7 +2456,7 @@ public sealed class MainForm : Form
             _sizePicker.SelectedIndex = Int("sizeIdx", _sizePicker.SelectedIndex, 0, 2);
             _sharpSlider.Value = Int("sharp", _sharpSlider.Value, _sharpSlider.Minimum, _sharpSlider.Maximum);
             _tglFps.Checked = Bool("fpsOn", true);
-            _grayPicker.SelectedIndex = Int("grayStyle", Bool("grayOn", false) ? 1 : 0, 0, 5);
+            _grayPicker.SelectedIndex = Int("grayStyle", Bool("grayOn", false) ? 1 : 0, 0, 6);
             _fpsPicker.SelectedIndex = Int("fpsIdx", _fpsPicker.SelectedIndex, 0, 3);
             _fpsQualityPicker.SelectedIndex = Int("fpsqIdx", _fpsQualityPicker.SelectedIndex, 0, 2);
             _codecPicker.SelectedIndex = Int("codecIdx", _codecPicker.SelectedIndex, 0, 1);
