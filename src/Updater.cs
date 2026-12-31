@@ -54,12 +54,15 @@ public static class Updater
         if (!m.Success)
         {
             var m2 = Regex.Match(text, @"^\D*(\d+)");
-            return m2.Success ? int.Parse(m2.Groups[1].Value) * 100 : 0;
+            if (!m2.Success) return 0;
+            // 超长数字直接当无效，避免溢出把程序搞崩
+            return int.TryParse(m2.Groups[1].Value, out int v1) && v1 > 0 && v1 <= 9999 ? v1 * 100 : 0;
         }
-        int major = int.Parse(m.Groups[1].Value);
+        if (!int.TryParse(m.Groups[1].Value, out int major) || major > 9999) return 0;
         string minor = m.Groups[2].Value;
         if (minor.Length == 1) minor += "0";
-        return major * 100 + int.Parse(minor);
+        if (minor.Length > 2) minor = minor.Substring(0, 2);
+        return int.TryParse(minor, out int mn) ? major * 100 + mn : 0;
     }
 
     /// <summary>查最新 Release；本地已是最新（或没有更新）返回 null。</summary>
@@ -149,18 +152,19 @@ public static class Updater
         long total = info.Size > 0 ? info.Size : (resp.Content.Headers.ContentLength ?? 0);
 
         using var src = await resp.Content.ReadAsStreamAsync(cts.Token);
-        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20, true);
-        var buf = new byte[1 << 20];
-        long got = 0;
-        int n;
-        while ((n = await src.ReadAsync(buf, cts.Token)) > 0)
+        using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read, 1 << 20, true))
         {
-            await fs.WriteAsync(buf.AsMemory(0, n), cts.Token);
-            got += n;
-            progress(got, total);
+            var buf = new byte[1 << 20];
+            long got = 0;
+            int n;
+            while ((n = await src.ReadAsync(buf, cts.Token)) > 0)
+            {
+                await fs.WriteAsync(buf.AsMemory(0, n), cts.Token);
+                got += n;
+                progress(got, total);
+            }
+            await fs.FlushAsync(cts.Token);
         }
-        await fs.FlushAsync(cts.Token);
-        fs.Dispose();
 
         // 完整性校验：GitHub 资产自带 sha256，防止下载被截断或替换
         if (info.Digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
@@ -175,6 +179,29 @@ public static class Updater
                 throw new InvalidOperationException("下载的文件校验不通过，可能被中断或网络替换，已丢弃。请重试。");
             }
         }
+
+        // 最后一道保险：下载结果必须是真 exe（≥1MB 且开头是 MZ）。
+        // 万一被跳到限流页/登录页，拿到的是 HTML，绝不能拿它去覆盖程序。
+        var fi = new FileInfo(path);
+        if (!fi.Exists || fi.Length < 1_000_000)
+        {
+            long sz = fi.Exists ? fi.Length : 0;
+            try { File.Delete(path); } catch { }
+            throw new InvalidOperationException($"下载不完整（只有 {sz / 1024} KB），可能被网络拦截或服务器限流，请稍后重试。");
+        }
+        try
+        {
+            using var head = File.OpenRead(path);
+            var sig = new byte[2];
+            if (head.Read(sig, 0, 2) == 2 && (sig[0] != (byte)'M' || sig[1] != (byte)'Z'))
+            {
+                head.Dispose();
+                try { File.Delete(path); } catch { }
+                throw new InvalidOperationException("下载到的不是程序文件（可能跳到了拦截/登录页面），已丢弃。请稍后重试，或用「下载页」手动下载。");
+            }
+        }
+        catch (InvalidOperationException) { throw; }
+        catch { }
         return path;
     }
 
