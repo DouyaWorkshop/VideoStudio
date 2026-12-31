@@ -1,0 +1,2 @@
+# v1.93 修好了「检查更新一直 403、更新失败」：不再走容易被限流的接口，改成读这个文件查版本；同时是文件夹版，点开直接出窗口（0.5 秒），8K、165/185/240/自定义帧率、刷新率提醒、黑白风格都在
+1.93|VideoStudio_Setup_1.93.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.93/VideoStudio_Setup_1.93.exe
