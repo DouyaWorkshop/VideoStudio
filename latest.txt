@@ -1,2 +1,2 @@
-# v1.94 修复：便携更新包解出的主程序按 1MB 判活，文件夹版主程序只有约 190KB 会被误判失败；安装后找新版 exe 补查系统目录，装到 Program Files 也能拉起新版
-1.94|VideoStudio_Setup_1.94.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.94/VideoStudio_Setup_1.94.exe
+# v1.95 修复自定义片段被重置
+1.95|VideoStudio_Setup_1.95.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.95/VideoStudio_Setup_1.95.exe
