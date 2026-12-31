@@ -20,7 +20,8 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        try { FfmpegService.KillOrphanHelpers(); } catch { }
+        // 清理上次残留的辅助进程放到后台做，别挡着窗口出来
+        Task.Run(() => { try { FfmpegService.KillOrphanHelpers(); } catch { } });
         Application.Run(new MainForm());
         // 兜底：窗口关掉后清理辅助进程并强制结束进程，避免留在后台关不掉
         try { FfmpegService.AbortCurrentAndCleanup(); } catch { }
