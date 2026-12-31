@@ -352,8 +352,8 @@ public sealed class MainForm : Form
         kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub（现在连不上）", "关闭自动更新" });
         kindPicker.SelectedIndex = Updater.Kind switch
         {
-            UpdateKind.GitHub => 0,
-            UpdateKind.Gitee => 1,
+            UpdateKind.Gitee => 0,
+            UpdateKind.GitHub => 1,
             _ => 2
         };
         dlg.Controls.Add(kindPicker);
@@ -406,8 +406,8 @@ public sealed class MainForm : Form
         {
             Updater.Kind = kindPicker.SelectedIndex switch
             {
-                0 => UpdateKind.GitHub,
-                1 => UpdateKind.Gitee,
+                0 => UpdateKind.Gitee,
+                1 => UpdateKind.GitHub,
                 _ => UpdateKind.None
             };
             Updater.Repo = repoBox.Text.Trim().Trim('/');
@@ -460,7 +460,7 @@ public sealed class MainForm : Form
         card.Controls.Add(badge);
 
         var lbTitle = Lbl(card, title, 60, 10, 260, 26, 12f, true, Theme.Text);
-        var lbSub = Lbl(card, subtitle, 61, 35, 265, 18, 8f, false, Theme.SubText);
+        var lbSub = Lbl(card, subtitle, 61, 35, 318, 18, 8f, false, Theme.SubText);
         var line = new Panel { Location = new Point(16, 58), Size = new Size(363, 1), BackColor = Theme.Line };
         card.Controls.Add(line);
 
@@ -716,7 +716,7 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "音频超分", 252, 52, 150, 16, 8f, false, Theme.SubText);
         _audioPicker = new Picker { Location = new Point(252, 68), Size = new Size(286, 30) };
-        _audioPicker.SetItems(new[] { "关闭 · 原声不动", "声音变清（320k）", "无损 96k（不压缩、文件大）", "无损 192k（最高、更大）", "母带精修（去噪+变响）", "手动 · 自己拉滑块", "杜比 5.1（B站杜比要这个）" });
+        _audioPicker.SetItems(new[] { "关闭 · 原声不动", "声音变清（320k）", "无损 96k（不压缩、文件大）", "无损 192k（最高、更大）", "母带精修（去噪+变响）", "手动 · 自己拉滑块", "杜比 5.1（B站用·本地听会怪）" });
         _audioPicker.SelectedIndex = 0;
         exportCard.Controls.Add(_audioPicker);
 
@@ -1240,7 +1240,7 @@ public sealed class MainForm : Form
 
         Lbl(dlg, "音效预设", 24, 18, 80, 26, 10f, true, Theme.Text);
         var preset = new Picker { Location = new Point(110, 16), Size = new Size(366, 30) };
-        preset.SetItems(new[] { "无", "3D 环绕", "超重低音", "浴室", "音乐厅", "听筒", "钢琴", "流行时尚", "蓝调", "清澈人声" });
+        preset.SetItems(new[] { "原声（不加工）", "3D 环绕（戴耳机）", "超重低音", "浴室", "音乐厅", "听筒", "钢琴", "流行时尚", "蓝调", "清澈人声" });
         preset.SelectedIndex = _audioPreset;
         dlg.Controls.Add(preset);
 
@@ -2254,7 +2254,9 @@ public sealed class MainForm : Form
         if (string.Equals(Path.GetFullPath(o.OutputPath), Path.GetFullPath(o.InputPath), StringComparison.OrdinalIgnoreCase))
         {
             o.OutputDirectory = outDir;
-            o.OutputPath = Path.Combine(outDir, Path.GetFileNameWithoutExtension(o.InputPath) + "_输出.mp4");
+            // 扩展名必须跟着输出格式走（选 MP3 时不能写死 .mp4，否则播放器认不出）
+            o.OutputPath = Path.Combine(outDir,
+                Path.GetFileNameWithoutExtension(o.InputPath) + "_输出." + OutFormatExt.Ext(o.OutputFormat));
         }
 
         _processing = true;
@@ -2433,6 +2435,31 @@ public sealed class MainForm : Form
     private static string SettingsPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoStudio", "settings.ini");
 
+    // 配置是「一行一个 key=value」。字幕里打回车、路径里带反斜杠都会把行结构弄坏，
+    // 存取时统一转义成 \n 和 \\，读回来再还原。
+    private static string Esc(string s)
+    {
+        if (string.IsNullOrEmpty(s)) return "";
+        return s.Replace("\\", "\\\\").Replace("\r", "").Replace("\n", "\\n");
+    }
+
+    private static string Unesc(string s)
+    {
+        if (string.IsNullOrEmpty(s) || s.IndexOf('\\') < 0) return s ?? "";
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length)
+            {
+                char nx = s[i + 1];
+                if (nx == 'n') { sb.Append('\n'); i++; continue; }
+                if (nx == '\\') { sb.Append('\\'); i++; continue; }
+            }
+            sb.Append(s[i]);
+        }
+        return sb.ToString();
+    }
+
     private void LoadSettings()
     {
         try
@@ -2483,17 +2510,17 @@ public sealed class MainForm : Form
             _cropPct = Int("cropPct", _cropPct, 60, 100);
             _speedPct = Int("speedPct", _speedPct, 50, 200);
             _reverse = Bool("reverse", false);
-            _subtitleText = Str("subtitleText", "");
+            _subtitleText = Unesc(Str("subtitleText", ""));
             _subtitleSize = Int("subtitleSize", _subtitleSize, 10, 120);
             _subtitleColor = Int("subtitleColor", _subtitleColor, 0, 5);
             _subtitlePos = Int("subtitlePos", _subtitlePos, 0, 4);
-            _watermarkPath = Str("watermarkPath", "");
+            _watermarkPath = Unesc(Str("watermarkPath", ""));
             _watermarkScalePct = Int("wmScale", _watermarkScalePct, 5, 60);
             _watermarkPos = Int("wmPos", _watermarkPos, 0, 4);
             _watermarkOpacity = Int("wmOpacity", _watermarkOpacity, 20, 100);
             _formatPicker.SelectedIndex = Int("formatIdx", 0, 0, 6);
-            if (map.TryGetValue("outDir", out var od) && !string.IsNullOrWhiteSpace(od)) _outDirBox.Text = od;
-            if (map.TryGetValue("outName", out var onm)) _outNameBox.Text = onm;
+            if (map.TryGetValue("outDir", out var od) && !string.IsNullOrWhiteSpace(od)) _outDirBox.Text = Unesc(od);
+            if (map.TryGetValue("outName", out var onm)) _outNameBox.Text = Unesc(onm);
             _remember = Bool("remember", true);
             _accentIdx = Int("accentIdx", 0, 0, Theme.AccentChoices.Length - 1);
             _cleanTempOnExit = Bool("cleanTempExit", true);
@@ -2589,17 +2616,17 @@ public sealed class MainForm : Form
                 "cropPct=" + _cropPct,
                 "speedPct=" + _speedPct,
                 "reverse=" + _reverse,
-                "subtitleText=" + _subtitleText,
+                "subtitleText=" + Esc(_subtitleText),
                 "subtitleSize=" + _subtitleSize,
                 "subtitleColor=" + _subtitleColor,
                 "subtitlePos=" + _subtitlePos,
-                "watermarkPath=" + _watermarkPath,
+                "watermarkPath=" + Esc(_watermarkPath),
                 "wmScale=" + _watermarkScalePct,
                 "wmPos=" + _watermarkPos,
                 "wmOpacity=" + _watermarkOpacity,
                 "formatIdx=" + _formatPicker.SelectedIndex,
-                "outDir=" + _outDirBox.Text.Trim(),
-                "outName=" + _outNameBox.Text.Trim(),
+                "outDir=" + Esc(_outDirBox.Text.Trim()),
+                "outName=" + Esc(_outNameBox.Text.Trim()),
                 "autoUpdate=" + _autoUpdateCheck,
                 "updateKind=" + (int)Updater.Kind,
                 "updateRepo=" + Updater.Repo,
