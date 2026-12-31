@@ -2140,7 +2140,9 @@ public sealed class MainForm : Form
             _soundOnDone = soundDone.Checked;
             _threadIdx = threadPicker.SelectedIndex;
             _livePreview = livePreview.Checked;
-            _rangePicker.SelectedIndex = rangeDefault.SelectedIndex;
+            // 主界面正在用「自定义片段」时，设置框里的范围下拉只到前 30 秒，不能把它覆盖回预设，
+            // 否则设好的起止时间会被绕过。保留当前选择，只在选了预设档时才同步。
+            if (!IsCustomRange) _rangePicker.SelectedIndex = rangeDefault.SelectedIndex;
             ApplyAccent();
             SaveSettings();
         };
