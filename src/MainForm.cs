@@ -172,10 +172,18 @@ public sealed class MainForm : Form
         {
             string ff = FfmpegService.EnsureFfmpeg();
             var st = new EngineState { Ffmpeg = ff };
-            foreach (var enc in new[] { "h264_qsv", "h264_nvenc", "h264_amf" })
+            // 三个编码器并行试：以前一个一个排队跑，没独显的两个还要各等一次失败，光探测就三四秒。
+            string[] probes = { "h264_qsv", "h264_nvenc", "h264_amf" };
+            var tasks = new Task<bool>[probes.Length];
+            for (int i = 0; i < probes.Length; i++) tasks[i] = FfmpegService.ProbeEncoderAsync(ff, probes[i]);
+            try { Task.WaitAll(tasks, 20000); } catch { }
+            for (int i = 0; i < probes.Length; i++)
             {
-                if (FfmpegService.ProbeEncoderAsync(ff, enc).GetAwaiter().GetResult())
-                    st.Available.Add(enc);
+                try
+                {
+                    if (tasks[i].IsCompletedSuccessfully && tasks[i].Result) st.Available.Add(probes[i]);
+                }
+                catch { }
             }
             st.Qsv = st.Available.Contains("h264_qsv");
             return st;
