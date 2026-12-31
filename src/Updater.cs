@@ -67,6 +67,61 @@ public static class Updater
         return int.TryParse(minor, out int mn) ? major * 100 + mn : 0;
     }
 
+    /// <summary>
+    /// Gitee 专用快通道：读仓库根目录的 latest.txt（普通文件，不走 API，不受 API 频率限制）。
+    /// 文件格式，一行一个版本，`#` 开头当更新说明：
+    ///   1.93|VideoStudio_Setup_1.93.exe|https://gitee.com/owner/repo/releases/download/v1.93/VideoStudio_Setup_1.93.exe
+    /// handled=true 表示这份文件读到了并已作出判断（可能返回 null 表示已是最新）。
+    /// </summary>
+    private static async Task<(bool handled, UpdateInfo info)> CheckViaPlainFileAsync(
+        string repo, string currentVersion, CancellationToken ct)
+    {
+        try
+        {
+            string url = "https://gitee.com/" + repo + "/raw/master/latest.txt?t=" + DateTime.Now.Ticks;
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(TimeSpan.FromSeconds(15));
+            using var resp = await Http.GetAsync(url, cts.Token);
+            if (!resp.IsSuccessStatusCode) return (false, null);
+            string txt = await resp.Content.ReadAsStringAsync(cts.Token);
+            if (string.IsNullOrWhiteSpace(txt) || txt.TrimStart().StartsWith("<")) return (false, null); // 拿到的是网页 → 当没读到
+
+            var notes = new StringBuilder();
+            foreach (var raw in txt.Split('\n'))
+            {
+                string line = raw.Trim().TrimEnd('\r');
+                if (line.Length == 0) continue;
+                if (line.StartsWith("#"))
+                {
+                    notes.AppendLine(line.Substring(1).Trim());
+                    continue;
+                }
+                var parts = line.Split('|');
+                if (parts.Length < 3) continue;
+                int ver = ParseVersion(parts[0]);
+                if (ver <= 0) continue;
+
+                if (ver <= ParseVersion(currentVersion)) return (true, null);   // 已经是最新
+
+                var info = new UpdateInfo
+                {
+                    Tag = "v" + (ver / 100) + "." + (ver % 100).ToString("00"),
+                    Version = ver,
+                    AssetName = parts[1].Trim(),
+                    AssetUrl = parts[2].Trim(),
+                    HtmlUrl = DownloadPage,
+                    Notes = notes.ToString().Trim()
+                };
+                string nm = info.AssetName.ToLowerInvariant();
+                info.IsInstaller = nm.Contains("setup") || nm.Contains("install") || nm.Contains("安装包");
+                info.IsPortable = !info.IsInstaller && nm.Contains("portable");
+                return (true, info);
+            }
+            return (false, null);   // 文件在但没解析出有效行 → 退回 API
+        }
+        catch { return (false, null); }
+    }
+
     /// <summary>查最新 Release；本地已是最新（或没有更新）返回 null。</summary>
     public static async Task<UpdateInfo> CheckAsync(string currentVersion, CancellationToken ct)
     {
@@ -76,6 +131,15 @@ public static class Updater
             throw new InvalidOperationException("还没有填 " + KindName + " 仓库（owner/repo）。");
 
         string repo = Repo.Trim().Trim('/');
+
+        // Gitee 的 API 有频率限制：同一出口 IP 短时间点几次就 403（用户真遇到过「一直 403、更新失败」）。
+        // 所以先读仓库里的普通文件 latest.txt —— 它不走 API，不会被 API 限流卡住；读不到再退回 API。
+        if (Kind == UpdateKind.Gitee)
+        {
+            var (handled, fast) = await CheckViaPlainFileAsync(repo, currentVersion, ct);
+            if (handled) return fast;
+        }
+
         string url = Kind == UpdateKind.GitHub
             ? "https://api.github.com/repos/" + repo + "/releases/latest"
             : "https://gitee.com/api/v5/repos/" + repo + "/releases/latest";
@@ -93,6 +157,8 @@ public static class Updater
         {
             if ((int)resp.StatusCode == 404)
                 throw new InvalidOperationException("仓库或 Release 不存在（404）：" + repo + "\n检查仓库名是否写对、是否已经发布过版本。");
+            if ((int)resp.StatusCode == 403 || (int)resp.StatusCode == 429)
+                throw new InvalidOperationException("更新服务器忙（请求太频繁被限流）。等几分钟再点「检查更新」就行，不是程序坏了。");
             throw new InvalidOperationException($"更新服务器返回 {(int)resp.StatusCode}：{Truncate(body, 120)}");
         }
 
