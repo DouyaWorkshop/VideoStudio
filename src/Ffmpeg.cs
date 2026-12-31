@@ -1290,7 +1290,7 @@ public static class FfmpegService
         "equalizer=f=3000:t=q:w=1.4:g=1.6,equalizer=f=10000:t=q:w=2:g=2.2," +
         "treble=g=3.5:f=10000,aexciter=amount=1.5:drive=3:freq=8000:blend=1," +
         "acompressor=threshold=0.08:ratio=2:attack=8:release=150:makeup=1.1," +
-        "stereowiden=delay=20:feedback=0.3:crossfeed=0.3:drymix=0.85,alimiter=limit=0.95";
+        "stereowiden=delay=24:feedback=0.32:crossfeed=0.4:drymix=0.82,alimiter=limit=0.95";
 
     // 母带级无损链：FFT 轻降噪 + 宽频 EQ + 激励 + 轻压缩保动态 + 响度标准化，192kHz 母带规格
     private static string BuildMasterFilter(int sampleRate) =>
@@ -1861,6 +1861,9 @@ public static class FfmpegService
                 case ':': sb.Append("\\:"); break;
                 case '\'': sb.Append("\\'"); break;
                 case '%': sb.Append("\\%"); break;
+                // 回车换行会让 drawtext 的参数直接断开（整条滤镜链报错），压成空格
+                case '\r':
+                case '\n': sb.Append(' '); break;
                 default: sb.Append(ch); break;
             }
         }
