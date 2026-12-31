@@ -78,7 +78,7 @@ public enum QualityPreset { High, Balanced, Ultra }
 public enum HdrMode { Off, Look, LookPlus, Hdr10 }
 public enum AudioMode { Off, Enhance, Lossless, Lossless192, Mastering, Manual, Dolby51 }
 // 黑白风格档位：数值与界面下拉索引一一对应
-public enum GrayStyle { Off = 0, Natural = 1, SoftGrey = 2, Hard = 3, Film = 4, Warm = 5 }
+public enum GrayStyle { Off = 0, Natural = 1, SoftGrey = 2, Hard = 3, Deep = 4, Film = 5, Warm = 6 }
 
 public sealed class ProcessOptions
 {
@@ -117,6 +117,7 @@ public sealed class ProcessOptions
         GrayStyle.Natural => "自然黑白",
         GrayStyle.SoftGrey => "高级灰",
         GrayStyle.Hard => "硬朗高对比",
+        GrayStyle.Deep => "浓郁黑白",
         GrayStyle.Film => "胶片颗粒",
         GrayStyle.Warm => "暖调棕褐",
         _ => "原色"
@@ -831,23 +832,28 @@ public static class FfmpegService
         switch (style)
         {
             case GrayStyle.SoftGrey:   // 高级灰：压低对比、提亮中间调，保留全部细节，适合人像和风景
-                plan.VideoFilters.Add("eq=contrast=0.90:brightness=0.015:gamma=1.03");
+                plan.VideoFilters.Add("eq=contrast=0.92:brightness=0.012:gamma=1.02");
                 plan.VideoFilters.Add("gradfun=strength=0.8:radius=12");
                 break;
             case GrayStyle.Hard:       // 硬朗：高对比 + 压暗阴影，冲击力强，适合建筑、纪实
-                plan.VideoFilters.Add("eq=contrast=1.30:gamma=0.94");
+                plan.VideoFilters.Add("eq=contrast=1.45:gamma=0.88");
                 plan.VideoFilters.Add("gradfun=strength=1.1:radius=16");
                 break;
-            case GrayStyle.Film:       // 胶片：轻颗粒 + 轻暗角，模拟电影黑白胶片
-                plan.VideoFilters.Add("eq=contrast=1.12");
-                plan.VideoFilters.Add("noise=alls=8:allf=t+u");
+            case GrayStyle.Deep:       // 浓郁：黑压到接近纯黑，灰阶收窄，像冲印出来的黑白照片
+                plan.VideoFilters.Add("eq=contrast=1.62:gamma=0.82:brightness=-0.02");
+                plan.VideoFilters.Add("gradfun=strength=1.2:radius=20");
+                break;
+            case GrayStyle.Film:       // 胶片：颗粒 + 轻暗角，模拟电影黑白胶片
+                plan.VideoFilters.Add("eq=contrast=1.20:gamma=0.95");
+                plan.VideoFilters.Add("noise=alls=12:allf=t+u");
                 plan.VideoFilters.Add("vignette=angle=PI/5:mode=forward");
                 break;
-            case GrayStyle.Warm:       // 暖调棕褐：去色后只提红压蓝，做出棕褐单色调
-                plan.VideoFilters.Add("colorbalance=rs=0.10:rm=0.07:rh=0.04:bs=-0.09:bm=-0.06:bh=-0.04");
+            case GrayStyle.Warm:       // 暖调棕褐：去色后提红压蓝，做出棕褐单色调
+                plan.VideoFilters.Add("eq=contrast=1.10");
+                plan.VideoFilters.Add("colorbalance=rs=0.16:rm=0.12:rh=0.07:bs=-0.14:bm=-0.10:bh=-0.06");
                 break;
-            default:                   // 自然黑白：只轻微提一点对比，尽量还原原始灰阶
-                plan.VideoFilters.Add("eq=contrast=1.02");
+            default:                   // 自然黑白：提对比、压一点中间调，默认就不发灰
+                plan.VideoFilters.Add("eq=contrast=1.18:gamma=0.95");
                 break;
         }
     }
@@ -956,6 +962,11 @@ public static class FfmpegService
             plan.VideoFilters.Add(grayOn
                 ? "eq=contrast=1.20:gamma=0.90:brightness=0.02"
                 : "eq=saturation=1.48:contrast=1.20:gamma=0.90:brightness=0.02");
+        }
+        else if (o.Hdr == HdrMode.Off && !grayOn)
+        {
+            // 没开 HDR 观感时补一点基础鲜艳度，原片直接出容易显得发灰发寡（黑白模式不需要）
+            plan.VideoFilters.Add("eq=saturation=1.10:contrast=1.03");
         }
 
         // ---- 3. 方向模糊在源分辨率上完成（放大后再做代价极高，观感等价）
