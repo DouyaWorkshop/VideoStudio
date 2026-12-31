@@ -1492,7 +1492,8 @@ public static class FfmpegService
         if (o.Blur != BlurMode.Off) tags.Add("动态模糊");
         if (o.Upscale)
         {
-            if (o.TargetHeight >= 2160) tags.Add("4K");
+            if (o.TargetHeight >= 4320) tags.Add("8K");
+            else if (o.TargetHeight >= 2160) tags.Add("4K");
             else if (o.TargetHeight >= 1440) tags.Add("2K");
             else tags.Add("1080P");
         }
