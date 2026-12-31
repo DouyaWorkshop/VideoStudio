@@ -77,6 +77,8 @@ public sealed class OnlineVideoInfo
 public enum QualityPreset { High, Balanced, Ultra }
 public enum HdrMode { Off, Look, LookPlus, Hdr10 }
 public enum AudioMode { Off, Enhance, Lossless, Lossless192, Mastering, Manual, Dolby51 }
+// 黑白风格档位：数值与界面下拉索引一一对应
+public enum GrayStyle { Off = 0, Natural = 1, SoftGrey = 2, Hard = 3, Film = 4, Warm = 5 }
 
 public sealed class ProcessOptions
 {
@@ -96,8 +98,29 @@ public sealed class ProcessOptions
     public int TargetFps { get; set; } = 120;
     public FpsQuality FpsQuality { get; set; } = FpsQuality.Standard;
 
-    // 一键黑白风格：只去色、保留完整灰阶层次（不做二值化）
-    public bool Grayscale { get; set; }
+    // 黑白风格：Off=原色；其余为不同影调预设（去色后按档位做对比/颗粒/暗角/棕褐）
+    public GrayStyle GrayStyle { get; set; } = GrayStyle.Off;
+
+    // 兼容旧调用与旧设置：读写 GrayStyle，不再单独保存布尔
+    public bool Grayscale
+    {
+        get => GrayStyle != GrayStyle.Off;
+        set
+        {
+            if (!value) GrayStyle = GrayStyle.Off;
+            else if (GrayStyle == GrayStyle.Off) GrayStyle = GrayStyle.Natural;
+        }
+    }
+
+    public static string GrayStyleName(GrayStyle s) => s switch
+    {
+        GrayStyle.Natural => "自然黑白",
+        GrayStyle.SoftGrey => "高级灰",
+        GrayStyle.Hard => "硬朗高对比",
+        GrayStyle.Film => "胶片颗粒",
+        GrayStyle.Warm => "暖调棕褐",
+        _ => "原色"
+    };
 
     public EncodeCodec Codec { get; set; } = EncodeCodec.H264;
     public OutFormat OutputFormat { get; set; } = OutFormat.Mp4;
@@ -800,6 +823,35 @@ public static class FfmpegService
         }
     }
 
+    // 黑白影调链：全部使用 YUV 原生、带 SIMD 优化的滤镜，不用 curves/lut（会转 RGB，低配机器直接掉速）。
+    // 灰度只剩亮度一个通道，暗部最容易被 8bit 量化出色带，所以柔和/高对比档补一层轻 gradfun 抖动。
+    private static void AddGrayChain(EncoderPlan plan, GrayStyle style)
+    {
+        plan.VideoFilters.Add("hue=s=0");
+        switch (style)
+        {
+            case GrayStyle.SoftGrey:   // 高级灰：压低对比、提亮中间调，保留全部细节，适合人像和风景
+                plan.VideoFilters.Add("eq=contrast=0.90:brightness=0.015:gamma=1.03");
+                plan.VideoFilters.Add("gradfun=strength=0.8:radius=12");
+                break;
+            case GrayStyle.Hard:       // 硬朗：高对比 + 压暗阴影，冲击力强，适合建筑、纪实
+                plan.VideoFilters.Add("eq=contrast=1.30:gamma=0.94");
+                plan.VideoFilters.Add("gradfun=strength=1.1:radius=16");
+                break;
+            case GrayStyle.Film:       // 胶片：轻颗粒 + 轻暗角，模拟电影黑白胶片
+                plan.VideoFilters.Add("eq=contrast=1.12");
+                plan.VideoFilters.Add("noise=alls=8:allf=t+u");
+                plan.VideoFilters.Add("vignette=angle=PI/5:mode=forward");
+                break;
+            case GrayStyle.Warm:       // 暖调棕褐：去色后只提红压蓝，做出棕褐单色调
+                plan.VideoFilters.Add("colorbalance=rs=0.10:rm=0.07:rh=0.04:bs=-0.09:bm=-0.06:bh=-0.04");
+                break;
+            default:                   // 自然黑白：只轻微提一点对比，尽量还原原始灰阶
+                plan.VideoFilters.Add("eq=contrast=1.02");
+                break;
+        }
+    }
+
     public static EncoderPlan BuildPlan(ProcessOptions o, bool qsvAvailable, bool forceCpu)
     {
         if (o.Info == null) throw new InvalidOperationException("尚未载入视频信息。");
@@ -849,8 +901,8 @@ public static class FfmpegService
         // ---- 1. 统一像素格式（在源分辨率上完成，开销最小）
         plan.VideoFilters.Add("format=" + (keepHdr ? "yuv420p10le" : "yuv420p"));
 
-        // ---- 1.2 一键黑白：hue 只把饱和度归零，保留完整 8/10bit 灰阶层次，不做阈值二值化
-        if (o.Grayscale) plan.VideoFilters.Add("hue=s=0");
+        // ---- 1.2 黑白影调：先在源分辨率去色（放大量后再做会成倍费时），再按档位叠影调
+        if (o.GrayStyle != GrayStyle.Off) AddGrayChain(plan, o.GrayStyle);
 
         // ---- 1.5 画面剪辑：翻转 → 旋转 → 中心裁剪（源分辨率上完成） ----
         if (o.FlipH) plan.VideoFilters.Add("hflip");
@@ -889,16 +941,21 @@ public static class FfmpegService
         }
 
         // ---- 2. HDR 观感增强：源分辨率下直接做高对比 + 广色域观感（几乎不增加耗时）
+        bool grayOn = o.GrayStyle != GrayStyle.Off;
         if (o.Hdr == HdrMode.Look && !srcHdr)
         {
             // 只用 YUV 原生、SIMD 加速的 eq 调色：提高对比/饱和度并略微压暗阴影，接近 HDR 的高动态观感；
-            // curves 会触发 RGB 转换并严重拖慢速度，这里不用。
-            plan.VideoFilters.Add("eq=saturation=1.28:contrast=1.10:gamma=0.95");
+            // curves 会触发 RGB 转换并严重拖慢速度，这里不用。黑白模式下饱和度已无意义，省掉这步。
+            plan.VideoFilters.Add(grayOn
+                ? "eq=contrast=1.10:gamma=0.95"
+                : "eq=saturation=1.28:contrast=1.10:gamma=0.95");
         }
         else if (o.Hdr == HdrMode.LookPlus && !srcHdr)
         {
             // 强效 HDR 观感：更高饱和/对比 + 暗部加深 + 高光提亮，画面更通透抓眼
-            plan.VideoFilters.Add("eq=saturation=1.48:contrast=1.20:gamma=0.90:brightness=0.02");
+            plan.VideoFilters.Add(grayOn
+                ? "eq=contrast=1.20:gamma=0.90:brightness=0.02"
+                : "eq=saturation=1.48:contrast=1.20:gamma=0.90:brightness=0.02");
         }
 
         // ---- 3. 方向模糊在源分辨率上完成（放大后再做代价极高，观感等价）
@@ -1458,7 +1515,7 @@ public static class FfmpegService
         string hdrText = p.IsHdr10 ? " · HDR10" : "";
         string accelText = p.HwDecode ? "（GPU 硬解 + CPU 编码）"
             : (string.IsNullOrEmpty(p.HwEncoder) ? "（CPU）" : "（硬件加速）");
-        return $"{p.OutWidth}×{p.OutHeight} · {fps} · {p.CodecName}{accelText}{hdrText}{(o.Grayscale ? " · 黑白灰阶" : "")}";
+        return $"{p.OutWidth}×{p.OutHeight} · {fps} · {p.CodecName}{accelText}{hdrText}{(o.GrayStyle != GrayStyle.Off ? " · 黑白·" + ProcessOptions.GrayStyleName(o.GrayStyle) : "")}";
     }
 
     public static async Task<RunResult> RunAsync(string ffmpeg, ProcessOptions o, bool qsvAvailable,
