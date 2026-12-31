@@ -40,11 +40,12 @@ namespace VideoStudio;
 ///   1.88  修复：更新源下拉框选项与实际值错位（打开设置再保存就把 Gitee 改成 GitHub，检查更新直接失效）；同名输出扩展名写死 .mp4（选 MP3 出假 mp4）；字幕带换行会把配置文件写坏；下载到的若不是真 exe 就丢弃（防止被限流页覆盖）；未处理异常写 crash.log   小 bug
 ///   1.89  新增：更新按形态分流——安装版走安装包静默安装，免安装版走便携包解出新 exe 覆盖自身（路径不变）；启动时查到新版直接弹窗问要不要更新   大功能
 ///   1.90  新增：自动检测显示器刷新率，帧率选得比它高就黄字提醒 + 确认一次（导出仍按你选的来，不偷偷降）；自定义帧率框直接显示检测到的 Hz   小功能
+///   1.91  优化：启动变快——引擎文件不再随版本号重写一遍（升级后第一次启动能省十几秒）、三个硬件编码器改成同时探测、残留进程清理挪到后台   小功能
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 190;
+    public const int Code = 191;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
