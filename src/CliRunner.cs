@@ -82,11 +82,17 @@ internal static class CliRunner
             string fpsq = a.TryGetValue("fpsq", out var fq) ? fq.ToLowerInvariant() : "std";
             o.FpsQuality = fpsq == "high" ? FpsQuality.High : (fpsq == "blend" ? FpsQuality.Blend : FpsQuality.Standard);
 
-            // 一键黑白：--gray on/off
+            // 黑白：--gray on/off（兼容旧写法）；--graystyle 1~5 直接指定档位
+            // 1=自然 2=高级灰 3=硬朗 4=胶片 5=暖调
             if (a.TryGetValue("gray", out var gv))
             {
                 string g = gv.ToLowerInvariant();
                 o.Grayscale = g == "on" || g == "1" || g == "true" || g == "yes";
+            }
+            if (a.TryGetValue("graystyle", out var gs) &&
+                int.TryParse(gs, NumberStyles.Integer, CultureInfo.InvariantCulture, out int gsi) && gsi >= 0 && gsi <= 5)
+            {
+                o.GrayStyle = (GrayStyle)gsi;
             }
 
             o.Codec = a.TryGetValue("codec", out var cv) && cv.Equals("h265", StringComparison.OrdinalIgnoreCase) ? EncodeCodec.HEVC : EncodeCodec.H264;
