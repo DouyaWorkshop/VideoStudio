@@ -114,12 +114,12 @@ public sealed class ProcessOptions
 
     public static string GrayStyleName(GrayStyle s) => s switch
     {
-        GrayStyle.Natural => "自然黑白",
-        GrayStyle.SoftGrey => "高级灰",
-        GrayStyle.Hard => "硬朗高对比",
-        GrayStyle.Deep => "浓郁黑白",
-        GrayStyle.Film => "胶片颗粒",
-        GrayStyle.Warm => "暖调棕褐",
+        GrayStyle.Natural => "黑白·普通",
+        GrayStyle.SoftGrey => "黑白·淡",
+        GrayStyle.Hard => "黑白·黑得狠",
+        GrayStyle.Deep => "黑白·最浓",
+        GrayStyle.Film => "黑白·老电影",
+        GrayStyle.Warm => "老照片发黄",
         _ => "原色"
     };
 
