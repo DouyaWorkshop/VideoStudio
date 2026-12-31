@@ -2508,6 +2508,18 @@ public sealed class MainForm : Form
             Updater.Kind = (UpdateKind)Int("updateKind", (int)Updater.Kind, 0, 2);
             Updater.Repo = Str("updateRepo", Updater.Repo);
             Updater.DownloadPage = Str("updatePage", Updater.DownloadPage);
+            // 旧配置迁移：以前默认指向 GitHub 的 douyalab/VideoStudio，那个仓库已不可用，
+            // 自动切到 Gitee，用户不用自己去设置里改。
+            if (Updater.Kind == UpdateKind.GitHub
+                && (string.IsNullOrWhiteSpace(Updater.Repo)
+                    || Updater.Repo.Equals("douyalab/VideoStudio", StringComparison.OrdinalIgnoreCase)
+                    || Updater.Repo.Equals("douyalab/videostudio", StringComparison.OrdinalIgnoreCase)))
+            {
+                Updater.Kind = UpdateKind.Gitee;
+                Updater.Repo = "liyuanzhi520/VideoStudio";
+                if (string.IsNullOrWhiteSpace(Updater.DownloadPage))
+                    Updater.DownloadPage = "https://gitee.com/liyuanzhi520/VideoStudio/releases";
+            }
             ApplyAccent();
         }
         catch { }
