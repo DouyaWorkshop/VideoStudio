@@ -349,7 +349,7 @@ public sealed class MainForm : Form
 
         Lbl(dlg, "更新源", 20, 24, 76, 22, 9f, false, Theme.SubText);
         var kindPicker = new Picker { Location = new Point(100, 22), Size = new Size(200, 30) };
-        kindPicker.SetItems(new[] { "GitHub（推荐）", "Gitee（国内直连）", "关闭自动更新" });
+        kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub（现在连不上）", "关闭自动更新" });
         kindPicker.SelectedIndex = Updater.Kind switch
         {
             UpdateKind.GitHub => 0,
@@ -665,7 +665,7 @@ public sealed class MainForm : Form
 
         CardLabel(_card3, _body3, "质量", 16, 111, 44, 26, 8.6f, false, Theme.SubText);
         _fpsQualityPicker = new Picker { Location = new Point(66, 108), Size = new Size(313, 30) };
-        _fpsQualityPicker.SetItems(new[] { "标准 · 运动补偿（较慢）", "高精度 · 运动补偿+（很慢）", "极速 · 帧混合（推荐）" });
+        _fpsQualityPicker.SetItems(new[] { "标准 · 不重影（慢）", "高精 · 最顺（更慢）", "极速 · 最快（会重影）" });
         _fpsQualityPicker.SelectedIndex = 2;
         _card3.Controls.Add(_fpsQualityPicker);
         _body3.Add(_fpsQualityPicker);
@@ -681,12 +681,12 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "编码格式", 18, 4, 150, 16, 8f, false, Theme.SubText);
         _codecPicker = new Picker { Location = new Point(18, 20), Size = new Size(150, 30) };
-        _codecPicker.SetItems(new[] { "H.264 · 兼容性最好", "H.265 / HEVC · 体积更小" });
+        _codecPicker.SetItems(new[] { "H.264 · 哪都能播（稳）", "H.265 · 一样清、文件更小" });
         exportCard.Controls.Add(_codecPicker);
 
         Lbl(exportCard, "编码加速", 174, 4, 150, 16, 8f, false, Theme.SubText);
         _accelPicker = new Picker { Location = new Point(174, 20), Size = new Size(176, 30) };
-        _accelPicker.SetItems(new[] { "自动 · 优先可用显卡", "仅 CPU · 兼容模式", "Intel QSV", "NVIDIA NVENC", "AMD AMF" });
+        _accelPicker.SetItems(new[] { "自动 · 有显卡就用显卡", "只用 CPU · 不碰显卡", "Intel 核显（你这台）", "NVIDIA 显卡（N卡）", "AMD 显卡（A卡）" });
         exportCard.Controls.Add(_accelPicker);
 
         Lbl(exportCard, "编码画质", 356, 4, 150, 16, 8f, false, Theme.SubText);
@@ -696,7 +696,7 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "HDR 效果", 498, 4, 150, 16, 8f, false, Theme.SubText);
         _hdrPicker = new Picker { Location = new Point(498, 20), Size = new Size(188, 30) };
-        _hdrPicker.SetItems(new[] { "关闭（普通 SDR）", "HDR 观感增强（推荐）", "HDR 强效增强（高饱和）", "HDR10 真 HDR（较慢）" });
+        _hdrPicker.SetItems(new[] { "关闭 · 普通画面", "颜色更艳（推荐）", "更艳更亮（强效）", "真 HDR · B站HDR用（慢）" });
         _hdrPicker.SelectedIndex = 1;
         exportCard.Controls.Add(_hdrPicker);
 
@@ -711,18 +711,18 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "视频码率", 18, 52, 150, 16, 8f, false, Theme.SubText);
         _bitratePicker = new Picker { Location = new Point(18, 68), Size = new Size(220, 30) };
-        _bitratePicker.SetItems(new[] { "自动 · 按规格（推荐）", "10 Mbps · 省空间", "20 Mbps · 均衡", "30 Mbps · 流畅", "50 Mbps · 高码率", "80 Mbps · 发烧", "100 Mbps · 超清", "150 Mbps · 极高", "200 Mbps · 发烧拉满", "240 Mbps · 极限" });
+        _bitratePicker.SetItems(new[] { "自动 · 按规格（推荐）", "10 Mbps · 文件小", "20 Mbps · 一般", "30 Mbps · 清楚点", "50 Mbps · 很清", "80 Mbps · 特别清", "100 Mbps · 超清", "150 Mbps · 极高", "200 Mbps · 顶配", "240 Mbps · 极限（B站上限）" });
         exportCard.Controls.Add(_bitratePicker);
 
         Lbl(exportCard, "音频超分", 252, 52, 150, 16, 8f, false, Theme.SubText);
         _audioPicker = new Picker { Location = new Point(252, 68), Size = new Size(286, 30) };
-        _audioPicker.SetItems(new[] { "关闭 · 原始音质（不加工）", "音频超分 · AAC 320k（增强）", "无损 · FLAC 32bit/96kHz（Hi-Res）", "无损 · FLAC 32bit/192kHz（母带）", "母带精修 · 降噪+压限+响度", "手动 · 滑块调节", "杜比 5.1 · E-AC-3 640k（B站杜比音效）" });
+        _audioPicker.SetItems(new[] { "关闭 · 原声不动", "声音变清（320k）", "无损 96k（不压缩、文件大）", "无损 192k（最高、更大）", "母带精修（去噪+变响）", "手动 · 自己拉滑块", "杜比 5.1（B站杜比要这个）" });
         _audioPicker.SelectedIndex = 0;
         exportCard.Controls.Add(_audioPicker);
 
         Lbl(exportCard, "输出格式", 700, 52, 150, 16, 8f, false, Theme.SubText);
         _formatPicker = new Picker { Location = new Point(700, 68), Size = new Size(150, 30) };
-        _formatPicker.SetItems(new[] { "MP4（通用）", "MKV", "MOV", "WebM", "GIF 动图", "MP3 音频", "AVI" });
+        _formatPicker.SetItems(new[] { "MP4 · 哪都能播", "MKV · 大文件用", "MOV · 苹果用", "WebM · 网页用", "GIF · 动图", "MP3 · 只要声音", "AVI · 老机器用" });
         exportCard.Controls.Add(_formatPicker);
 
         _editBtn = new ModernButton
@@ -747,7 +747,7 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "黑白风格", 550, 52, 140, 16, 8f, false, Theme.SubText);
         _grayPicker = new Picker { Location = new Point(550, 68), Size = new Size(140, 30) };
-        _grayPicker.SetItems(new[] { "关闭 · 原色", "自然黑白", "高级灰 · 柔和", "硬朗 · 高对比", "浓郁黑白", "胶片 · 颗粒暗角", "暖调 · 棕褐" });
+        _grayPicker.SetItems(new[] { "不处理 · 原色", "黑白 · 普通", "黑白 · 淡一点", "黑白 · 黑得狠", "黑白 · 最浓", "黑白 · 老电影", "老照片 · 发黄" });
         _grayPicker.SelectedIndex = 0;
         _grayPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
         exportCard.Controls.Add(_grayPicker);
