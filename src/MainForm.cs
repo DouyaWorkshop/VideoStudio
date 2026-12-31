@@ -172,19 +172,32 @@ public sealed class MainForm : Form
         {
             string ff = FfmpegService.EnsureFfmpeg();
             var st = new EngineState { Ffmpeg = ff };
-            // 三个编码器并行试：以前一个一个排队跑，没独显的两个还要各等一次失败，光探测就三四秒。
             string[] probes = { "h264_qsv", "h264_nvenc", "h264_amf" };
-            var tasks = new Task<bool>[probes.Length];
-            for (int i = 0; i < probes.Length; i++) tasks[i] = FfmpegService.ProbeEncoderAsync(ff, probes[i]);
-            try { Task.WaitAll(tasks, 20000); } catch { }
-            for (int i = 0; i < probes.Length; i++)
+
+            // 探测一次要连开三个 ffmpeg 进程，低配机器上就是好几秒。
+            // 引擎文件没换过就直接用上次的结果，启动立刻「就绪」。
+            var cached = FfmpegService.LoadHwCache(ff);
+            if (cached != null)
             {
-                try
-                {
-                    if (tasks[i].IsCompletedSuccessfully && tasks[i].Result) st.Available.Add(probes[i]);
-                }
-                catch { }
+                foreach (var e in cached) st.Available.Add(e);
             }
+            else
+            {
+                // 三个编码器并行试，别一个一个排队等
+                var tasks = new Task<bool>[probes.Length];
+                for (int i = 0; i < probes.Length; i++) tasks[i] = FfmpegService.ProbeEncoderAsync(ff, probes[i]);
+                try { Task.WaitAll(tasks, 20000); } catch { }
+                for (int i = 0; i < probes.Length; i++)
+                {
+                    try
+                    {
+                        if (tasks[i].IsCompletedSuccessfully && tasks[i].Result) st.Available.Add(probes[i]);
+                    }
+                    catch { }
+                }
+                FfmpegService.SaveHwCache(ff, st.Available);
+            }
+
             st.Qsv = st.Available.Contains("h264_qsv");
             return st;
         }
