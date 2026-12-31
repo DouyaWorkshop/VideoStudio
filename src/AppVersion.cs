@@ -34,12 +34,15 @@ namespace VideoStudio;
 ///   1.82  新增：杜比 5.1 音轨（E-AC-3 / 48kHz / 6 声道 / 640k），B站投稿能开杜比音效         小功能
 ///   1.83  修复：自动更新改默认走 Gitee（GitHub 仓库被停号，检查更新只会 404）                 小 bug
 ///   1.84  优化：黑白风格升级为 6 档影调（自然/高级灰/硬朗/浓郁/胶片颗粒/暖调棕褐），默认拉浓不发灰，补 gradfun 抗色带；彩色默认饱和度 +10%   小功能
+///   1.87  优化：「声音变清（320k）」立体声加宽加强（延时 20→24ms、交叉反馈 0.3→0.4），普通双声道不再发闷   小功能
+///   1.86  优化：音效预设「无」改叫「原声（不加工）」、3D 环绕标注戴耳机、杜比标注本地听会怪   小功能
 ///   1.85  优化：「锐度」改叫「清晰度」、「规格」改叫「放大到」，卡片上直接写清太高会出白边；3D 环绕大幅加宽（Haas 延时 8/11ms + 早期反射）   小功能
+///   1.88  修复：更新源下拉框选项与实际值错位（打开设置再保存就把 Gitee 改成 GitHub，检查更新直接失效）；同名输出扩展名写死 .mp4（选 MP3 出假 mp4）；字幕带换行会把配置文件写坏；下载到的若不是真 exe 就丢弃（防止被限流页覆盖）；未处理异常写 crash.log   小 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 185;
+    public const int Code = 188;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
