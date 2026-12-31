@@ -53,7 +53,8 @@ public sealed class MainForm : Form
     private static readonly int[] ThreadChoices = { 0, 4 };
 
     private RoundedPanel _card1, _card2, _card3;
-    private ToggleSwitch _tglBlur, _tglUpscale, _tglFps, _tglGray;
+    private ToggleSwitch _tglBlur, _tglUpscale, _tglFps;
+    private Picker _grayPicker;
     private Picker _blurMode, _sizePicker, _fpsPicker, _fpsQualityPicker;
     private AccentSlider _blurSlider, _angleSlider, _sharpSlider;
     private Label _blurVal, _angleVal, _sharpVal;
@@ -744,16 +745,12 @@ public sealed class MainForm : Form
         };
         exportCard.Controls.Add(_audioBtn);
 
-        Lbl(exportCard, "黑白风格", 550, 52, 76, 16, 8f, false, Theme.SubText);
-        _tglGray = new ToggleSwitch
-        {
-            Location = new Point(628, 64),
-            Size = new Size(46, 24),
-            OnColor = Theme.Text,
-            Checked = false
-        };
-        _tglGray.CheckedChanged += (s, e) => UpdateSummary();
-        exportCard.Controls.Add(_tglGray);
+        Lbl(exportCard, "黑白风格", 550, 52, 140, 16, 8f, false, Theme.SubText);
+        _grayPicker = new Picker { Location = new Point(550, 68), Size = new Size(140, 30) };
+        _grayPicker.SetItems(new[] { "关闭 · 原色", "自然黑白", "高级灰 · 柔和", "硬朗 · 高对比", "胶片 · 颗粒暗角", "暖调 · 棕褐" });
+        _grayPicker.SelectedIndex = 0;
+        _grayPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
+        exportCard.Controls.Add(_grayPicker);
 
         // ---------------- Bottom action bar
         _statusLabel = Lbl(_root, "就绪", 20, 612, 900, 22, 9.6f, false, Theme.SubText);
@@ -874,7 +871,7 @@ public sealed class MainForm : Form
         _tglBlur.Enabled = on;
         _tglUpscale.Enabled = on;
         _tglFps.Enabled = on;
-        _tglGray.Enabled = on;
+        _grayPicker.Enabled = on;
         _codecPicker.Enabled = on;
         _accelPicker.Enabled = on;
         _qualityPicker.Enabled = on;
@@ -1859,7 +1856,7 @@ public sealed class MainForm : Form
         _tglFps.Checked = true;
         _fpsPicker.SelectedIndex = 2;
         _fpsQualityPicker.SelectedIndex = 2;
-        _tglGray.Checked = false;
+        _grayPicker.SelectedIndex = 0;
 
         _codecPicker.SelectedIndex = 0;
         _accelPicker.SelectedIndex = 0;
@@ -2150,7 +2147,7 @@ public sealed class MainForm : Form
             FpsEnabled = _tglFps.Checked,
             TargetFps = TargetFps,
             FpsQuality = (FpsQuality)Math.Clamp(_fpsQualityPicker.SelectedIndex, 0, 2),
-            Grayscale = _tglGray.Checked,
+            GrayStyle = (GrayStyle)Math.Clamp(_grayPicker.SelectedIndex, 0, 5),
             Codec = hdr10 ? EncodeCodec.HEVC : (_codecPicker.SelectedIndex == 1 ? EncodeCodec.HEVC : EncodeCodec.H264),
             OutputFormat = FormatFromIndex(_formatPicker.SelectedIndex),
             Accel = _accelPicker.SelectedIndex switch
@@ -2459,7 +2456,7 @@ public sealed class MainForm : Form
             _sizePicker.SelectedIndex = Int("sizeIdx", _sizePicker.SelectedIndex, 0, 2);
             _sharpSlider.Value = Int("sharp", _sharpSlider.Value, _sharpSlider.Minimum, _sharpSlider.Maximum);
             _tglFps.Checked = Bool("fpsOn", true);
-            _tglGray.Checked = Bool("grayOn", false);
+            _grayPicker.SelectedIndex = Int("grayStyle", Bool("grayOn", false) ? 1 : 0, 0, 5);
             _fpsPicker.SelectedIndex = Int("fpsIdx", _fpsPicker.SelectedIndex, 0, 3);
             _fpsQualityPicker.SelectedIndex = Int("fpsqIdx", _fpsQualityPicker.SelectedIndex, 0, 2);
             _codecPicker.SelectedIndex = Int("codecIdx", _codecPicker.SelectedIndex, 0, 1);
@@ -2567,7 +2564,7 @@ public sealed class MainForm : Form
                 "sizeIdx=" + _sizePicker.SelectedIndex,
                 "sharp=" + _sharpSlider.Value,
                 "fpsOn=" + _tglFps.Checked,
-                "grayOn=" + _tglGray.Checked,
+                "grayStyle=" + _grayPicker.SelectedIndex,
                 "fpsIdx=" + _fpsPicker.SelectedIndex,
                 "fpsqIdx=" + _fpsQualityPicker.SelectedIndex,
                 "codecIdx=" + _codecPicker.SelectedIndex,
