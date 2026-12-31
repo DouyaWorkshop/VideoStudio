@@ -42,11 +42,12 @@ namespace VideoStudio;
 ///   1.90  新增：自动检测显示器刷新率，帧率选得比它高就黄字提醒 + 确认一次（导出仍按你选的来，不偷偷降）；自定义帧率框直接显示检测到的 Hz   小功能
 ///   1.91  优化：启动变快——引擎文件不再随版本号重写一遍（升级后第一次启动能省十几秒）、三个硬件编码器改成同时探测、残留进程清理挪到后台   小功能
 ///   1.92  优化：改成文件夹版（不再是 291MB 单文件，点开直接出窗口）；硬件编码器探测结果缓存复用，不再每次启动都连开三个 ffmpeg   小功能
+///   1.93  修复：检查更新老是 403 更新失败（Gitee 接口限流）——改走仓库里的普通文件查版本，不再走容易被限流的接口   大 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 192;
+    public const int Code = 193;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
