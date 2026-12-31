@@ -364,7 +364,9 @@ public static class FfmpegService
         using var res = OpenEngineResource(asm, "ffmpeg");
         if (res != null)
         {
-            string marker = $"{asm.GetName().Version}|{res.Length}";
+            // marker 只认引擎文件本身（长度），不认程序版本号。
+            // 以前 marker 里带版本号，等于每次升级完第一次启动都要把几十 MB 的 ffmpeg 重新写一遍盘，启动白白慢十几秒。
+            string marker = $"ffmpeg|{res.Length}";
             bool ok = File.Exists(exePath) && File.Exists(markerPath) &&
                       new FileInfo(exePath).Length == res.Length &&
                       File.ReadAllText(markerPath).Trim() == marker;
@@ -408,7 +410,8 @@ public static class FfmpegService
         using var res = OpenEngineResource(asm, "yt-dlp");
         if (res != null)
         {
-            string marker = $"{asm.GetName().Version}|{res.Length}";
+            // 同 ffmpeg：marker 不绑程序版本，升级后不再重写一遍
+            string marker = $"yt-dlp|{res.Length}";
             bool ok = File.Exists(exePath) && File.Exists(markerPath) &&
                       new FileInfo(exePath).Length == res.Length &&
                       File.ReadAllText(markerPath).Trim() == marker;
