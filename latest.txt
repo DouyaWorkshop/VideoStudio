@@ -1,2 +1,2 @@
-# v1.93 修好了「检查更新一直 403、更新失败」：不再走容易被限流的接口，改成读这个文件查版本；同时是文件夹版，点开直接出窗口（0.5 秒），8K、165/185/240/自定义帧率、刷新率提醒、黑白风格都在
-1.93|VideoStudio_Setup_1.93.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.93/VideoStudio_Setup_1.93.exe
+# v1.94 修复：便携更新包解出的主程序按 1MB 判活，文件夹版主程序只有约 190KB 会被误判失败；安装后找新版 exe 补查系统目录，装到 Program Files 也能拉起新版
+1.94|VideoStudio_Setup_1.94.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.94/VideoStudio_Setup_1.94.exe
