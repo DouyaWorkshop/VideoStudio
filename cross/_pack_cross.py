@@ -5,7 +5,7 @@ import os, sys, zipfile, tarfile, io, shutil
 ROOT = r"C:\Users\Administrator\Doubao\chats\2026-12-24\new-chat\VideoStudio\cross"
 OUT = os.path.join(ROOT, "out")
 DESK = r"C:\Users\Administrator\Desktop\超清视频工坊_跨平台版"
-VER = "2.07"
+VER = "2.08"
 
 os.makedirs(DESK, exist_ok=True)
 
