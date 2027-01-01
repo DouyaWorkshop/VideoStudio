@@ -51,11 +51,14 @@ namespace VideoStudio;
 ///   2.06  优化：超显示器帧率的确认框加「我知道了，不再提醒」勾选，勾选后记到设置里，之后只留黄字、不再弹确认；
 ///         界面里的本机说法（你这台/这台机器）改成通用表述，方便开源给别人用   小功能 + 小优化
 ///   2.07  新增：更新接力兜底——Gitee 连不上/报错时自动转 GitHub 下载，两个自动源都失败时打开蓝奏云文件夹手动下   小功能
+///   2.08  修复：GitHub 备用更新地址还指向被封旧号；关掉「记住上次参数」没生效；恢复设置时 8K 会把编码格式冲成 H.265；
+///         MP3 输出碰上无损/母带音频会因采样率太高报错；预览框字体泄漏；跨平台版变速 100% 变成 0.5 倍、日志重复刷屏；
+///         安卓关掉「记住参数」没生效、启动恢复参数会弹输入框   小 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 207;
+    public const int Code = 208;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
