@@ -36,8 +36,8 @@ public static class Updater
     /// <summary>默认设置（第一次运行没配置时就用这些）。</summary>
     public static UpdateKind Kind = UpdateKind.Gitee;
     public static string Repo = "liyuanzhi520/VideoStudio";
-    /// <summary>GitHub 备用接力仓库（Gitee 连不上时自动从这里找新版）。</summary>
-    public const string GitHubRepo = "XiaodouyaLab/VideoStudio";
+    /// <summary>GitHub 备用接力仓库（Gitee 连不上时自动从这里找新版；旧号 XiaodouyaLab 已被封，换新号 DouyaWorkshop）。</summary>
+    public const string GitHubRepo = "DouyaWorkshop/VideoStudio";
     /// <summary>手动下载页（蓝奏云备用文件夹），两个自动源都失败时打开它手动下。</summary>
     public static string DownloadPage = "https://78916767.lanzout.com/b01i67vcqd";
 
