@@ -744,7 +744,7 @@ public sealed class MainForm : Form
 
         Lbl(exportCard, "编码加速", 174, 4, 150, 16, 8f, false, Theme.SubText);
         _accelPicker = new Picker { Location = new Point(174, 20), Size = new Size(176, 30) };
-        _accelPicker.SetItems(new[] { "自动 · 有显卡就用显卡", "只用 CPU · 不碰显卡", "Intel 核显（你这台）", "NVIDIA 显卡（N卡）", "AMD 显卡（A卡）" });
+        _accelPicker.SetItems(new[] { "自动 · 有显卡就用显卡", "只用 CPU · 不碰显卡", "Intel 核显", "NVIDIA 显卡（N卡）", "AMD 显卡（A卡）" });
         exportCard.Controls.Add(_accelPicker);
 
         Lbl(exportCard, "编码画质", 356, 4, 150, 16, 8f, false, Theme.SubText);
@@ -962,6 +962,7 @@ public sealed class MainForm : Form
     private int _customFps;            // 自定义帧率（0 = 还没设过）
     private bool _suppressFpsDialog;   // 重建下拉项 / 程序内部改选中时，不要弹自定义框
     private bool _loadingSettings;      // 读设置还原界面期间，不弹自定义帧率/片段框
+    private bool _fpsWarnIgnored;      // 超显示器帧率的提醒已勾选「不再提醒」，之后只留黄字、不弹确认
 
     private string[] FpsItems()
     {
@@ -1067,7 +1068,7 @@ public sealed class MainForm : Form
         Lbl(dlg, "fps", 140, 46, 50, 30, 10f, false, Theme.SubText);
 
         // 自动检测到的显示器刷新率，直接摆在最显眼的位置
-        Lbl(dlg, hz > 0 ? $"自动检测：你这台显示器是 {hz} Hz" : "自动检测：读不到显示器刷新率（远程桌面或虚拟机），按你自己判断填",
+        Lbl(dlg, hz > 0 ? $"自动检测：当前显示器是 {hz} Hz" : "自动检测：读不到显示器刷新率（远程桌面或虚拟机），按你自己判断填",
             24, 82, 382, 20, 9f, true, hz > 0 ? Theme.Text : Theme.SubText);
 
         string capNote = cap > 360
@@ -1095,13 +1096,13 @@ public sealed class MainForm : Form
             if (v > cap)
             {
                 tip.ForeColor = Theme.Danger;
-                tip.Text = cap > 360 ? $"这台机器最多 {cap} fps" : "最多 360 fps，想更高要有更高刷新率的显示器 + 能硬编的独显";
+                tip.Text = cap > 360 ? $"当前最多 {cap} fps" : "最多 360 fps，想更高要有更高刷新率的显示器 + 能硬编的独显";
                 return;
             }
             if (hz > 0 && v > hz)
             {
                 tip.ForeColor = Theme.Warn;
-                tip.Text = $"比你显示器（{hz}Hz）高：屏幕显示不出这么多帧，自己看会有点重复、发颤。导出没问题。";
+                tip.Text = $"比当前显示器（{hz}Hz）高：屏幕显示不出这么多帧，自己看会有点重复、发颤。导出没问题。";
                 return;
             }
             tip.ForeColor = Theme.SubText;
@@ -1122,20 +1123,11 @@ public sealed class MainForm : Form
             if (v > cap)
             {
                 tip.ForeColor = Theme.Danger;
-                tip.Text = cap > 360 ? $"这台机器最多 {cap} fps" : "超过 360 需要更高刷新率的显示器 + 能硬编的独显";
+                tip.Text = cap > 360 ? $"当前最多 {cap} fps" : "超过 360 需要更高刷新率的显示器 + 能硬编的独显";
                 return;
             }
-            // 超过显示器刷新率不拦，只明确提醒一次，由用户决定
-            if (hz > 0 && v > hz)
-            {
-                var r = MessageBox.Show(dlg,
-                    $"你这台显示器只有 {hz}Hz，{v} fps 在它上面显示不出来。\r\n\r\n" +
-                    $"自己看会觉得有点重复、发颤；导出本身没问题，放到高刷新率的设备上才看得出差别。\r\n\r\n" +
-                    $"还是按 {v} fps 导出？",
-                    "超过显示器刷新率",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-                if (r != DialogResult.Yes) return;
-            }
+            // 超过显示器刷新率不拦，只明确提醒一次；勾选「不再提醒」后只留黄字、不再弹确认
+            if (!ConfirmFpsOver(hz, v)) return;
             _customFps = v;
             _suppressFpsDialog = true;
             try
@@ -1156,6 +1148,63 @@ public sealed class MainForm : Form
         }
         UpdateFpsInfo();
         UpdateSummary();
+    }
+
+    /// <summary>
+    /// 选的帧率超过显示器刷新率时弹确认。已勾选「不再提醒」或读不到刷新率时直接放行。
+    /// 返回 true = 照选的帧率继续；false = 退回改一下。
+    /// </summary>
+    private bool ConfirmFpsOver(int hz, int v)
+    {
+        if (hz <= 0 || v <= hz || _fpsWarnIgnored) return true;
+
+        using var dlg = new Form
+        {
+            Text = "超过显示器刷新率",
+            ClientSize = new Size(430, 214),
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false,
+            MinimizeBox = false,
+            StartPosition = FormStartPosition.CenterParent,
+            BackColor = Theme.Card,
+            ForeColor = Theme.Text,
+            Font = Theme.F(9f),
+            AutoScaleMode = AutoScaleMode.Dpi
+        };
+
+        Lbl(dlg,
+            $"显示器只有 {hz}Hz，{v} fps 在它上面显示不出来。\r\n\r\n自己看会觉得有点重复、发颤；导出本身没问题，放到高刷新率的设备上才看得出差别。",
+            24, 20, 382, 72, 9f, false, Theme.Text);
+
+        var chk = new CheckBox
+        {
+            Text = "我知道了，不再提醒",
+            Location = new Point(24, 108),
+            AutoSize = true,
+            ForeColor = Theme.Text,
+            Font = Theme.F(9f),
+            Checked = false
+        };
+        dlg.Controls.Add(chk);
+
+        bool proceed = false;
+        var yes = new ModernButton { Text = $"还是按 {v} fps 导出", Location = new Point(196, 150), Size = new Size(106, 32), Kind = ModernButton.ButtonKind.Primary };
+        var no = new ModernButton { Text = "改一下", Location = new Point(308, 150), Size = new Size(98, 32), Kind = ModernButton.ButtonKind.Secondary };
+        yes.Click += (s, e) =>
+        {
+            if (chk.Checked) { _fpsWarnIgnored = true; SaveSettings(); }
+            proceed = true;
+            dlg.DialogResult = DialogResult.OK;
+            dlg.Close();
+        };
+        no.Click += (s, e) => { dlg.DialogResult = DialogResult.Cancel; dlg.Close(); };
+        dlg.Controls.Add(yes);
+        dlg.Controls.Add(no);
+        dlg.CancelButton = no;
+        dlg.ActiveControl = no;
+
+        dlg.ShowDialog(this);
+        return proceed;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -1721,7 +1770,7 @@ public sealed class MainForm : Form
         _codecPicker.Enabled = !_processing;
         _accelPicker.Enabled = !_processing;
         _tipLabel.Text = hdr10
-            ? "真 HDR10：HEVC 10-bit + BT.2020/PQ 元数据。加速只作用于解码（自动 / Intel QSV = 核显硬解）；编码固定 HEVC 10bit（选 H.264 也会自动按 HEVC 输出），HD 520 无 10-bit 硬编所以编码走 CPU x265，建议先用「仅前 3 秒」测试。"
+            ? "真 HDR10：HEVC 10-bit + BT.2020/PQ 元数据。加速只作用于解码（自动 / Intel 核显硬解）；编码固定 HEVC 10bit（选 H.264 也会自动按 HEVC 输出），部分老款核显没有 10-bit 硬编，这种情况编码走 CPU x265，建议先用「仅前 3 秒」测试。"
             : DefaultTip;
         UpdateSummary();
     }
@@ -2804,6 +2853,7 @@ public sealed class MainForm : Form
             _grayPicker.SelectedIndex = Int("grayStyle", Bool("grayOn", false) ? 1 : 0, 0, 6);
             _fpsPicker.SetItems(FpsItems());
             _customFps = Int("customFps", _customFps, 1, 500);
+            _fpsWarnIgnored = Bool("fpsWarnIgnored", false);
             _fpsPicker.SetItems(FpsItems());
             _fpsPicker.SelectedIndex = Int("fpsIdx", _fpsPicker.SelectedIndex, 0, 7);
             _fpsQualityPicker.SelectedIndex = Int("fpsqIdx", _fpsQualityPicker.SelectedIndex, 0, 2);
@@ -2917,6 +2967,7 @@ public sealed class MainForm : Form
                 "grayStyle=" + _grayPicker.SelectedIndex,
                 "fpsIdx=" + _fpsPicker.SelectedIndex,
                 "customFps=" + _customFps,
+                "fpsWarnIgnored=" + _fpsWarnIgnored,
                 "fpsqIdx=" + _fpsQualityPicker.SelectedIndex,
                 "codecIdx=" + _codecPicker.SelectedIndex,
                 "accelIdx=" + _accelPicker.SelectedIndex,
