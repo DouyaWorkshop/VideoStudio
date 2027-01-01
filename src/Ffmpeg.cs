@@ -1489,8 +1489,9 @@ public static class FfmpegService
         if (isMp3)
         {
             if (!string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
-            // MP3 顶格 320kbps（libmp3lame 的上限），不要用 VBR 让码率飘
-            sb.Append(" -c:a libmp3lame -b:a 320k");
+            // MP3 顶格 320kbps（libmp3lame 的上限），不要用 VBR 让码率飘；
+            // 无损/母带音频链会把采样率抬到 96k/192k，libmp3lame 不支持，统一转回 48kHz 再压
+            sb.Append(" -c:a libmp3lame -b:a 320k -ar 48000");
         }
         else if (isAviAudio)
         {
