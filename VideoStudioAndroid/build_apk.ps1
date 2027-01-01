@@ -14,9 +14,9 @@ $tpJar = Join-Path $tp 'classes.jar'
 $tpJniDir = Join-Path $tp 'jni'
 $out = Join-Path $root 'build'
 
-$apkName = 'VideoStudioAndroid-v2.07.apk'
-$versionCode = 207
-$versionName = '2.07'
+$apkName = 'VideoStudioAndroid-v2.08.apk'
+$versionCode = 208
+$versionName = '2.08'
 
 foreach ($tool in @("$bt\aapt2.exe", "$bt\zipalign.exe", "$bt\apksigner.bat", $androidJar, $tpJar)) {
     if (-not (Test-Path $tool)) { throw "缺少构建依赖: $tool" }
