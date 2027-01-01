@@ -45,11 +45,14 @@ namespace VideoStudio;
 ///   1.93  修复：检查更新老是 403 更新失败（Gitee 接口限流）——改走仓库里的普通文件查版本，不再走容易被限流的接口   大 bug
 ///   1.94  修复：便携更新包解出的主程序按 1MB 判活，文件夹版主程序只有约 190KB 会被误判成失败；安装后找新版 exe 只查了 HKCU，装到 Program Files 时拉不起新版   小 bug
 ///   1.95  修复：打开设置点保存，会把已经选好的「自定义片段」重置成预设档（设置框的范围下拉没有自定义这一项），自定义起止时间被绕过   小 bug
+///   2.05  修复：字幕带英文逗号/分号/方括号会崩滤镜链；旋转 90/270° 画面被裁掉；启动时读到自定义帧率/片段会弹窗并把设置重置；
+///         SDR 广色域片被误判成 HDR；无音轨 MP4 不加 faststart；进度时长没扣起点/没按变速折算；更新包文件名防路径穿越；
+///         CPU 重试后状态提示不对；双击开始会起两个任务；CLI 相对路径输入报错   大 bug + 小 bug
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 195;
+    public const int Code = 205;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
