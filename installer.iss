@@ -1,5 +1,5 @@
 #define MyAppName "超清视频工坊"
-#define MyAppVersion "2.07"
+#define MyAppVersion "2.08"
 #define MyAppExe "VideoStudio.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ DefaultDirName={autopf}\VideoStudio
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=installer
-OutputBaseFilename=超清视频工坊_安装包_v2.07
+OutputBaseFilename=超清视频工坊_安装包_v2.08
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
