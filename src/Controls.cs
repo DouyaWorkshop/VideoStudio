@@ -811,10 +811,12 @@ public sealed class PreviewBox : Control
                     new PointF(cx + 11f, cy - 24f)
                 });
             }
-            TextRenderer.DrawText(g, "点击选择视频，或拖到这里", Theme.F(9f, true),
+            using var f1 = Theme.F(9f, true);
+            TextRenderer.DrawText(g, "点击选择视频，或拖到这里", f1,
                 new Rectangle(4, (int)cy + 2, Width - 8, 24), Theme.Text,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            TextRenderer.DrawText(g, "MP4 / MOV / MKV / AVI / WEBM", Theme.F(7.8f),
+            using var f2 = Theme.F(7.8f);
+            TextRenderer.DrawText(g, "MP4 / MOV / MKV / AVI / WEBM", f2,
                 new Rectangle(4, (int)cy + 26, Width - 8, 18), Theme.Muted,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
@@ -825,7 +827,8 @@ public sealed class PreviewBox : Control
             g.FillPath(overlay, path);
             using var pen = new Pen(Theme.Cyan, 2f);
             g.DrawPath(pen, path);
-            TextRenderer.DrawText(g, "松开以载入视频", Theme.F(9.5f, true),
+            using var f3 = Theme.F(9.5f, true);
+            TextRenderer.DrawText(g, "松开以载入视频", f3,
                 new Rectangle(0, 0, Width, Height), Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
