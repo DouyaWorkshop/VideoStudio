@@ -5,34 +5,57 @@
 
 一键把低分辨率、低帧率的视频提升到 4K 144 帧，配合 HDR10 与高码率输出，全部计算都在你自己的电脑上完成。
 
-## 下载哪个文件
+## 下载哪个文件（看设备下）
 
-打开右边的 Releases，里面有两个文件，别下错：
+打开右边的 **Releases** → 点最新那个版本（现在是 **v2.07**），里面按你的设备下对应的那一个：
 
-- **VideoStudio_1.82_portable.exe** —— 免安装单文件（约 291MB），双击就能用，不用装。推荐下这个。
-- **VideoStudio_Setup_1.82.exe** —— 安装包（约 99MB），装进电脑、桌面出图标。想长期用就下这个。
+| 你的设备 | 下载这个文件 | 大小 | 怎么用 |
+|---|---|---|---|
+| Windows 10/11 电脑 | `VideoStudio_Setup_2.07.exe` | 96.5MB | 双击安装，桌面出图标 |
+| 安卓手机 / 平板 | `VideoStudio_Android_2.07.apk` | 77.0MB | 传到手机点开安装（要允许“安装未知来源应用”） |
+| Linux 电脑（x64） | `VideoStudio_2.07_linux-x64.tar.gz.part1` 和 `.part2` | 86.0MB + 49.9MB | **两个都下载**，先合并再解压，见下面 |
+| 苹果电脑 M1 / M2 / M3 / M4 | `VideoStudio_2.07_macos-arm64.app.zip` | 80.6MB | 解压出 VideoStudio.app，拖进“应用程序”，第一次右键 → 打开 |
+| 苹果电脑 Intel 芯片 | `VideoStudio_2.07_macos-intel.app.zip` | 87.5MB | 同上 |
+| 苹果手机 iPhone | 暂时没有 | — | 还没做，先别找 |
+
+几个容易踩的坑：
+
+- 文件名里的版本号会跟着新版变（以后可能是 2.08、2.09），认准最新那个 Release 就行。
+- Windows 的 `.exe` 只给 Windows 用；安卓的 `.apk` 只给手机用，别混着装。
+- Linux 包因为 Gitee 单个附件最多 100MB，完整包 142MB 放不下，拆成了两个分卷，**两个必须都下**，然后在终端里：
+  ```
+  cat VideoStudio_2.07_linux-x64.tar.gz.part* > VideoStudio_2.07_linux-x64.tar.gz
+  tar -xzf VideoStudio_2.07_linux-x64.tar.gz
+  chmod +x VideoStudio
+  ./VideoStudio
+  ```
+- Linux 和 macOS 版都已经把 ffmpeg、yt-dlp 打进包里了，不用另装；macOS 第一次处理时会把内置 ffmpeg 解到 `~/.local/share/VideoStudio/bin`，多等几秒。
+- Linux / macOS 版是浏览器界面（运行后自动开浏览器），Windows 版是原生窗口界面。
 
 网盘备用（蓝奏云，密码 4K）：https://78916767.lanzout.com/b01i67vcqd
 
 ## 功能
 
 - 动态模糊（时间 / 定向），可调强度与角度
-- 4K 超分放大，可选锐化
-- 高帧率插帧（最高 144 帧），三档质量
+- 8K 超分放大，可选锐化
+- 高帧率插帧：最高 360 帧，也可以自己填帧率
 - HDR10（bt2020 / PQ，10bit HEVC），参考白 500 nit
 - 音频：无损 FLAC 32bit / 192kHz，杜比 5.1 音轨（E-AC-3 / 48kHz / 640kbps，B站可开杜比音效），MP3 顶格 320kbps
 - 码率最高 240Mbps（CBR，按 12GB 单文件上限保护）
-- 黑白灰阶、字幕、水印、剪辑、格式转换（MP4/MKV/WebM/AVI/GIF/MP3）
+- 黑白灰阶 6 档、字幕、水印、剪辑、格式转换（MP4/MKV/MOV/WebM/AVI/GIF/MP3）
 - 一键重置设置，不乱调就能回到默认
-- GitHub Releases 自动更新（含 sha256 校验）
+- 自动更新：Gitee 连不上自动转 GitHub，两个都连不上会引导去蓝奏云手动下
 
 ## 安装
 
-从 [Releases](../../releases) 下载安装包，双击安装。免安装单文件版也在 Releases 里。
+从 [Releases](../../releases) 下对应设备的文件，按上表的用法来。安卓版装完就能用；Windows 版双击安装包安装；Linux / macOS 解压即用。
 
 ## 环境
 
-Windows 10/11，x64。有 Intel 核显可开启 QSV 硬件加速，没有也能纯 CPU 跑。
+- Windows：Windows 10/11，x64。有 Intel 核显可开 QSV 硬件加速，没有也能 CPU 跑。
+- 安卓：Android 8.0 及以上。
+- Linux：x64 发行版，自带 ffmpeg 和 yt-dlp。
+- macOS：macOS 11 及以上，分 Apple 芯片和 Intel 两个包，包内自带 ffmpeg 和 yt-dlp。
 
 ## 授权
 
