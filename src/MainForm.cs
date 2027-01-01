@@ -877,7 +877,7 @@ public sealed class MainForm : Form
         };
         _fpsPicker.SelectedIndexChanged += (s, e) =>
         {
-            if (_fpsPicker.SelectedIndex == FpsCustomIndex && !_suppressFpsDialog) OpenCustomFpsDialog();
+            if (_fpsPicker.SelectedIndex == FpsCustomIndex && !_suppressFpsDialog && !_loadingSettings) OpenCustomFpsDialog();
             UpdateFpsInfo(); UpdateSummary();
         };
         _fpsQualityPicker.SelectedIndexChanged += (s, e) => { UpdateFpsInfo(); UpdateSummary(); };
@@ -885,7 +885,7 @@ public sealed class MainForm : Form
         _accelPicker.SelectedIndexChanged += (s, e) => UpdateSummary();
         _rangePicker.SelectedIndexChanged += (s, e) =>
         {
-            if (IsCustomRange) OpenCustomRangeDialog();
+            if (!_loadingSettings && IsCustomRange) OpenCustomRangeDialog();
             else _lastPresetIndex = _rangePicker.SelectedIndex;
             UpdateSummary();
         };
@@ -961,6 +961,7 @@ public sealed class MainForm : Form
     private const string FpsHintBase = "极速帧混合：相邻帧叠化，速度快、画面顺滑，快速运动有轻微重影。运动补偿：分析运动生成中间帧，最自然但很慢（720P 约 1 分钟/秒，1080P 更久）。";
     private int _customFps;            // 自定义帧率（0 = 还没设过）
     private bool _suppressFpsDialog;   // 重建下拉项 / 程序内部改选中时，不要弹自定义框
+    private bool _loadingSettings;      // 读设置还原界面期间，不弹自定义帧率/片段框
 
     private string[] FpsItems()
     {
@@ -2529,6 +2530,8 @@ public sealed class MainForm : Form
             return;
         }
 
+        // 先置忙，避免等待引擎的间隙里双击"开始"同时进两个任务、往同一个输出路径写
+        _processing = true;
         EngineState engine;
         try
         {
@@ -2536,6 +2539,7 @@ public sealed class MainForm : Form
         }
         catch (Exception ex)
         {
+            _processing = false;
             MessageBox.Show(this, "处理引擎不可用：\n\n" + ex.Message, "错误", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return;
         }
@@ -2570,7 +2574,6 @@ public sealed class MainForm : Form
                 Path.GetFileNameWithoutExtension(o.InputPath) + "_输出." + OutFormatExt.Ext(o.OutputFormat));
         }
 
-        _processing = true;
         _lastOutputPath = null;
         _cts = new CancellationTokenSource();
         _runWatch.Restart();
@@ -2668,7 +2671,7 @@ public sealed class MainForm : Form
             _runWatch.Stop();
             _lastOutputPath = result.OutputPath;
             _progress.Value = 1f;
-            string mode = result.UsedQsv ? (result.RetriedCpu ? "CPU 重试" : "硬件加速") : "CPU";
+            string mode = result.RetriedCpu ? "CPU 重试" : (result.UsedQsv ? "硬件加速" : "CPU");
             SetStatus($"处理完成 · 用时 {Theme.FormatTime(result.Elapsed.TotalSeconds)} · {mode} · 点击右侧「打开文件夹」查看", Theme.Good);
             _tipLabel.Text = "输出文件：" + result.OutputPath;
             if (_soundOnDone) System.Media.SystemSounds.Asterisk.Play();
@@ -2776,6 +2779,7 @@ public sealed class MainForm : Form
         try
         {
             if (!File.Exists(SettingsPath)) return;
+            _loadingSettings = true;
             var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var line in File.ReadAllLines(SettingsPath))
             {
@@ -2864,6 +2868,7 @@ public sealed class MainForm : Form
             ApplyAccent();
         }
         catch { }
+        finally { _loadingSettings = false; }
     }
 
     private void ApplyAccent()
