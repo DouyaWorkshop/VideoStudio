@@ -1,2 +1,2 @@
-# v1.95 修复自定义片段被重置
-1.95|VideoStudio_Setup_1.95.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v1.95/VideoStudio_Setup_1.95.exe
+# v2.05 修复字幕转义、旋转裁切、启动重置等一批问题
+2.05|VideoStudio_Setup_2.05.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.05/VideoStudio_Setup_2.05.exe
