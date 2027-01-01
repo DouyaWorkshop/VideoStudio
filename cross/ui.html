@@ -216,7 +216,7 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let state = { path:"", info:null, job:null, polling:null, outPath:"" };
+let state = { path:"", info:null, job:null, polling:null, outPath:"", logSeq:0 };
 
 // 滑块显示
 const bindRange = (id, fmt) => {
@@ -312,7 +312,7 @@ function collect(){
     audioPreset: +$("audioPreset").value,
     rangeMode: +$("rangeMode").value,
     rangeSec: +$("rangeSec").value,
-    speed: +$("speed").value / 100,
+    speed: +$("speed").value,
     rotation: +$("rotation").value,
     flipH: $("flipH").checked,
     subtitle: $("subtitle").value,
@@ -325,6 +325,7 @@ function collect(){
 $("startBtn").onclick = async () => {
   $("startBtn").disabled = true; $("cancelBtn").disabled = false; $("openBtn").disabled = true;
   $("log").textContent = "";
+  state.logSeq = 0;
   log("开始处理…");
   const j = await api("/api/start", {
     method:"POST", headers:{ "Content-Type":"application/json" },
@@ -342,9 +343,10 @@ $("cancelBtn").onclick = async () => { await api("/api/cancel", { method:"POST" 
 function poll(){
   clearInterval(state.polling);
   state.polling = setInterval(async () => {
-    const j = await api("/api/progress");
+    const j = await api("/api/progress?since=" + (state.logSeq || 0));
     if (!j.ok) return;
     const p = j.progress || {};
+    if (p.seq) state.logSeq = p.seq;
     const ratio = p.ratio || 0;
     $("barFill").style.width = (ratio * 100).toFixed(1) + "%";
     $("pct").textContent = (ratio * 100).toFixed(1) + "%";
