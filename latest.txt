@@ -1,2 +1,2 @@
-# v2.05 修复字幕转义、旋转裁切、启动重置等一批问题
-2.05|VideoStudio_Setup_2.05.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.05/VideoStudio_Setup_2.05.exe
+# v2.06 帧率提醒可勾选不再弹出 + 开源文案通用化
+2.06|VideoStudio_Setup_2.06.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.06/VideoStudio_Setup_2.06.exe
