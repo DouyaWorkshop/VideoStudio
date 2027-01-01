@@ -878,7 +878,8 @@ public sealed class MainForm : Form
         _sizePicker.SelectedIndexChanged += (s, e) =>
         {
             // 8K 只有 H.265 撑得住（H.264 的 level 上限到 4K），选了就自动切过去，不让人白跑一趟
-            if (_sizePicker.SelectedIndex == 0 && _codecPicker != null && _codecPicker.SelectedIndex == 0)
+            // （读设置还原界面时不要自动改，不然会把用户存好的编码格式冲掉）
+            if (_sizePicker.SelectedIndex == 0 && _codecPicker != null && _codecPicker.SelectedIndex == 0 && !_loadingSettings)
             {
                 _codecPicker.SelectedIndex = 1;
                 _tipLabel.Text = "8K 必须用 H.265，已经自动把编码格式切过去了（H.264 最大只到 4K）";
@@ -2953,9 +2954,14 @@ public sealed class MainForm : Form
     {
         try
         {
-            if (!_remember) return;
             var dir = Path.GetDirectoryName(SettingsPath);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            // 没勾「记住上次参数」时也要把 remember=False 本身记下来，否则下次启动又变回记住参数了
+            if (!_remember)
+            {
+                File.WriteAllLines(SettingsPath, new[] { "remember=False" });
+                return;
+            }
             var lines = new[]
             {
                 "remember=" + _remember,
