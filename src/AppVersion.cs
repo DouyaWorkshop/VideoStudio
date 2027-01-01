@@ -48,11 +48,13 @@ namespace VideoStudio;
 ///   2.05  修复：字幕带英文逗号/分号/方括号会崩滤镜链；旋转 90/270° 画面被裁掉；启动时读到自定义帧率/片段会弹窗并把设置重置；
 ///         SDR 广色域片被误判成 HDR；无音轨 MP4 不加 faststart；进度时长没扣起点/没按变速折算；更新包文件名防路径穿越；
 ///         CPU 重试后状态提示不对；双击开始会起两个任务；CLI 相对路径输入报错   大 bug + 小 bug
+///   2.06  优化：超显示器帧率的确认框加「我知道了，不再提醒」勾选，勾选后记到设置里，之后只留黄字、不再弹确认；
+///         界面里的本机说法（你这台/这台机器）改成通用表述，方便开源给别人用   小功能 + 小优化
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 205;
+    public const int Code = 206;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
