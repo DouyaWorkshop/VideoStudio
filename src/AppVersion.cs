@@ -50,11 +50,12 @@ namespace VideoStudio;
 ///         CPU 重试后状态提示不对；双击开始会起两个任务；CLI 相对路径输入报错   大 bug + 小 bug
 ///   2.06  优化：超显示器帧率的确认框加「我知道了，不再提醒」勾选，勾选后记到设置里，之后只留黄字、不再弹确认；
 ///         界面里的本机说法（你这台/这台机器）改成通用表述，方便开源给别人用   小功能 + 小优化
+///   2.07  新增：更新接力兜底——Gitee 连不上/报错时自动转 GitHub 下载，两个自动源都失败时打开蓝奏云文件夹手动下   小功能
 /// </summary>
 public static class AppVersion
 {
     /// <summary>两位小数版本号的整数表示：177 = 1.77</summary>
-    public const int Code = 206;
+    public const int Code = 207;
 
     public static string Text => $"{Code / 100}.{Code % 100:00}";
     public static string TitleWithVersion => "超清视频工坊 v" + Text;
