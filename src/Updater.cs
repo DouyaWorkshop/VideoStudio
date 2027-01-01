@@ -36,8 +36,10 @@ public static class Updater
     /// <summary>默认设置（第一次运行没配置时就用这些）。</summary>
     public static UpdateKind Kind = UpdateKind.Gitee;
     public static string Repo = "liyuanzhi520/VideoStudio";
-    /// <summary>手动下载页（比如蓝奏云文件夹），配置后可在「检查更新」里一键打开。</summary>
-    public static string DownloadPage = "https://gitee.com/liyuanzhi520/VideoStudio/releases";
+    /// <summary>GitHub 备用接力仓库（Gitee 连不上时自动从这里找新版）。</summary>
+    public const string GitHubRepo = "XiaodouyaLab/VideoStudio";
+    /// <summary>手动下载页（蓝奏云备用文件夹），两个自动源都失败时打开它手动下。</summary>
+    public static string DownloadPage = "https://78916767.lanzout.com/b01i67vcqd";
 
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
 
@@ -122,28 +124,69 @@ public static class Updater
         catch { return (false, null); }
     }
 
-    /// <summary>查最新 Release；本地已是最新（或没有更新）返回 null。</summary>
+    /// <summary>
+    /// 查最新 Release；本地已是最新（或没有更新）返回 null。
+    /// 接力顺序：Gitee（国内主渠道）→ GitHub（Gitee 连不上/报错/没文件时自动接力）。
+    /// 两个自动源都失败才抛出；蓝奏云只做手动最后备用（在更新失败弹窗里打开）。
+    /// </summary>
     public static async Task<UpdateInfo> CheckAsync(string currentVersion, CancellationToken ct)
     {
         if (Kind == UpdateKind.None)
             throw new InvalidOperationException("还没有启用自动更新（当前设为「关闭」）。");
-        if (string.IsNullOrWhiteSpace(Repo))
-            throw new InvalidOperationException("还没有填 " + KindName + " 仓库（owner/repo）。");
 
-        string repo = Repo.Trim().Trim('/');
+        var errors = new List<string>();
 
-        // Gitee 的 API 有频率限制：同一出口 IP 短时间点几次就 403（用户真遇到过「一直 403、更新失败」）。
-        // 所以先读仓库里的普通文件 latest.txt —— 它不走 API，不会被 API 限流卡住；读不到再退回 API。
-        if (Kind == UpdateKind.Gitee)
+        // 第一站：Gitee
+        try
         {
-            var (handled, fast) = await CheckViaPlainFileAsync(repo, currentVersion, ct);
-            if (handled) return fast;
+            return await CheckGiteeAsync(Repo.Trim().Trim('/'), currentVersion, ct);
+        }
+        catch (Exception ex)
+        {
+            errors.Add("Gitee：" + ex.Message);
         }
 
-        string url = Kind == UpdateKind.GitHub
-            ? "https://api.github.com/repos/" + repo + "/releases/latest"
-            : "https://gitee.com/api/v5/repos/" + repo + "/releases/latest";
+        // 第二站：GitHub（备用接力）
+        try
+        {
+            return await CheckGitHubAsync(GitHubRepo, currentVersion, ct);
+        }
+        catch (Exception ex)
+        {
+            errors.Add("GitHub：" + ex.Message);
+        }
 
+        throw new InvalidOperationException("自动更新都没连上：" + string.Join("；", errors));
+    }
+
+    /// <summary>只查 Gitee：先读普通文件 latest.txt（不走 API、不限流），读不到再退回 Gitee API。</summary>
+    private static async Task<UpdateInfo> CheckGiteeAsync(string repo, string currentVersion, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(repo))
+            throw new InvalidOperationException("还没填 Gitee 仓库（owner/repo）。");
+
+        var (handled, fast) = await CheckViaPlainFileAsync(repo, currentVersion, ct);
+        if (handled) return fast;
+
+        string url = "https://gitee.com/api/v5/repos/" + repo + "/releases/latest";
+        string body = await GetReleaseJsonAsync(url, ct);
+        return ParseReleaseJson(body, currentVersion);
+    }
+
+    /// <summary>只查 GitHub：走 latest Release 接口。</summary>
+    private static async Task<UpdateInfo> CheckGitHubAsync(string repo, string currentVersion, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(repo))
+            throw new InvalidOperationException("还没填 GitHub 仓库（owner/repo）。");
+
+        string url = "https://api.github.com/repos/" + repo + "/releases/latest";
+        string body = await GetReleaseJsonAsync(url, ct);
+        return ParseReleaseJson(body, currentVersion);
+    }
+
+    /// <summary>GET 一个 Release 接口，按状态码翻成中文提示，返回正文 JSON。</summary>
+    private static async Task<string> GetReleaseJsonAsync(string url, CancellationToken ct)
+    {
         var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.TryAddWithoutValidation("User-Agent", "VideoStudio-Updater");
         req.Headers.TryAddWithoutValidation("Accept", "application/vnd.github+json");
@@ -156,12 +199,17 @@ public static class Updater
         if (!resp.IsSuccessStatusCode)
         {
             if ((int)resp.StatusCode == 404)
-                throw new InvalidOperationException("仓库或 Release 不存在（404）：" + repo + "\n检查仓库名是否写对、是否已经发布过版本。");
+                throw new InvalidOperationException("仓库或 Release 不存在（404）。");
             if ((int)resp.StatusCode == 403 || (int)resp.StatusCode == 429)
-                throw new InvalidOperationException("更新服务器忙（请求太频繁被限流）。等几分钟再点「检查更新」就行，不是程序坏了。");
+                throw new InvalidOperationException("更新服务器忙（请求太频繁被限流），等几分钟再点「检查更新」就行。");
             throw new InvalidOperationException($"更新服务器返回 {(int)resp.StatusCode}：{Truncate(body, 120)}");
         }
+        return body;
+    }
 
+    /// <summary>解析 Release 接口返回的 JSON，挑出适配当前形态（安装包/便携包）的 exe 资产。</summary>
+    private static UpdateInfo ParseReleaseJson(string body, string currentVersion)
+    {
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
         var info = new UpdateInfo();
