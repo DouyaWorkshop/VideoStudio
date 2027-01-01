@@ -371,11 +371,21 @@ public sealed class MainForm : Form
         catch (Exception ex)
         {
             SetStatus("更新失败", Theme.Danger);
-            string extra = string.IsNullOrWhiteSpace(Updater.DownloadPage)
-                ? ""
-                : "\n\n也可以手动下载：" + Updater.DownloadPage;
-            MessageBox.Show(this, "更新失败：\n" + ex.Message + extra, "检查更新",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            string msg = "更新失败：\n" + ex.Message;
+            if (!string.IsNullOrWhiteSpace(Updater.DownloadPage))
+            {
+                msg += "\n\n要不要打开网盘备用文件夹手动下载？（密码 4K）";
+                var r = MessageBox.Show(this, msg, "检查更新", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (r == DialogResult.Yes)
+                {
+                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Updater.DownloadPage) { UseShellExecute = true }); }
+                    catch { }
+                }
+            }
+            else
+            {
+                MessageBox.Show(this, msg, "检查更新", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
         finally
         {
@@ -400,7 +410,7 @@ public sealed class MainForm : Form
 
         Lbl(dlg, "更新源", 20, 24, 76, 22, 9f, false, Theme.SubText);
         var kindPicker = new Picker { Location = new Point(100, 22), Size = new Size(200, 30) };
-        kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub（现在连不上）", "关闭自动更新" });
+        kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub（备用接力）", "关闭自动更新" });
         kindPicker.SelectedIndex = Updater.Kind switch
         {
             UpdateKind.Gitee => 0,
