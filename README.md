@@ -57,6 +57,14 @@
 - Linux：x64 发行版，自带 ffmpeg 和 yt-dlp。
 - macOS：macOS 11 及以上，分 Apple 芯片和 Intel 两个包，包内自带 ffmpeg 和 yt-dlp。
 
+## 源码目录
+
+- `src/` —— Windows 桌面版源码（C# WinForms）
+- `VideoStudioAndroid/` —— 安卓版源码（Java，无 Gradle，用 `build_apk.ps1` 打包）
+- `cross/` —— Linux / macOS 跨平台版源码（.NET 8，本地网页界面，复用 `src/Ffmpeg.cs`）
+
+每个目录里的 README 写了怎么编译。ffmpeg、yt-dlp、ffmpeg-kit 这些第三方大文件不在仓库里，README 里给了获取方式和放置路径。
+
 ## 授权
 
 作者保留所有权利（暂未选择开源许可证）。
