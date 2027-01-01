@@ -197,6 +197,8 @@ public class MainActivity extends Activity {
     private final StringBuilder logBuf = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean working = false;
+    // 启动时恢复上次参数会触发下拉框监听，这时别弹「自定义片段/自定义帧率」对话框
+    private boolean loadingPrefs = false;
 
     private SharedPreferences sp;
     private LinearLayout mainPanel, settingsPanel;
@@ -564,7 +566,7 @@ public class MainActivity extends Activity {
         rangeSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (position == 5) askCustomRange();
+                if (position == 5 && !loadingPrefs) askCustomRange();
             }
             @Override
             public void onNothingSelected(AdapterView<?> parent) { }
@@ -573,7 +575,7 @@ public class MainActivity extends Activity {
         fpsSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                if (position == 9) askCustomFps();
+                if (position == 9 && !loadingPrefs) askCustomFps();
             }
             @Override
             public void onNothingSelected(AdapterView<?> parent) { }
@@ -694,7 +696,7 @@ public class MainActivity extends Activity {
         LinearLayout cardAbout = card();
         cardAbout.addView(cardTitle("关于"));
         TextView about = new TextView(this);
-        about.setText("超清视频工坊 v2.07 · 本地处理，视频不上传\n动态模糊 · 8K 超清重制 · 最高 360 帧/自定义帧率 · HDR 高动态\n黑白影调 6 档 · 字幕 · 水印 · 杜比 5.1\n成片保存在 Movies/VideoStudioAndroid");
+        about.setText("超清视频工坊 v2.08 · 本地处理，视频不上传\n动态模糊 · 8K 超清重制 · 最高 360 帧/自定义帧率 · HDR 高动态\n黑白影调 6 档 · 字幕 · 水印 · 杜比 5.1\n成片保存在 Movies/VideoStudioAndroid");
         about.setTextColor(C_SUB);
         about.setTextSize(13);
         about.setLineSpacing(dp(2), 1f);
@@ -769,6 +771,7 @@ public class MainActivity extends Activity {
     private int pi(String k, int def) { return sp.getInt(k, def); }
 
     private void loadPrefs() {
+        loadingPrefs = true;
         rememberSwitch.setChecked(sp.getBoolean("remember", true));
         cleanExitSwitch.setChecked(sp.getBoolean("cleanTempExit", true));
         if (beepSwitch != null) beepSwitch.setChecked(sp.getBoolean("beep", true));
@@ -809,6 +812,7 @@ public class MainActivity extends Activity {
         wmOpacitySeek.setProgress(pi("wmOpacity", 85));
         wmScaleVal.setText(wmScaleSeek.getProgress() + "%");
         wmOpacityVal.setText(wmOpacitySeek.getProgress() + "%");
+        loadingPrefs = false;
     }
 
     private void savePrefs() {
@@ -816,8 +820,8 @@ public class MainActivity extends Activity {
         e.putBoolean("cleanTempExit", cleanExitSwitch.isChecked());
         if (beepSwitch != null) e.putBoolean("beep", beepSwitch.isChecked());
         e.putInt("accentIdx", accentIdx);
+        e.putBoolean("remember", rememberSwitch.isChecked());
         if (!rememberSwitch.isChecked()) { e.apply(); return; }
-        e.putBoolean("remember", true);
         e.putInt("formatIdx", formatSpinner.getSelectedItemPosition());
         e.putInt("codecIdx", codecSpinner.getSelectedItemPosition());
         e.putInt("qualityIdx", qualitySpinner.getSelectedItemPosition());
