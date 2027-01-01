@@ -1,2 +1,2 @@
-# v2.06 帧率提醒可勾选不再弹出 + 开源文案通用化
-2.06|VideoStudio_Setup_2.06.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.06/VideoStudio_Setup_2.06.exe
+# v2.07 更新加了备用接力：Gitee 连不上自动转 GitHub，两个都失败可手动从蓝奏云下（密码 4K）
+2.07|VideoStudio_Setup_2.07.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.07/VideoStudio_Setup_2.07.exe
