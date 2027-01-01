@@ -213,7 +213,10 @@ public static class Updater
     {
         string dir = Path.Combine(Path.GetTempPath(), "VideoStudioUpdate");
         Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, string.IsNullOrWhiteSpace(info.AssetName) ? "VideoStudio_new.exe" : info.AssetName);
+        // 只取文件名，防止远程给的名字里带 ..\ 把文件写到临时目录外面
+        string safeName = string.IsNullOrWhiteSpace(info.AssetName) ? "VideoStudio_new.exe" : Path.GetFileName(info.AssetName);
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "VideoStudio_new.exe";
+        string path = Path.Combine(dir, safeName);
         if (File.Exists(path)) { try { File.Delete(path); } catch { } }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
