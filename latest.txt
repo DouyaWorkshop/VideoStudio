@@ -1,2 +1,2 @@
-# v2.07 更新加了备用接力：Gitee 连不上自动转 GitHub，两个都失败可手动从蓝奏云下（密码 4K）
-2.07|VideoStudio_Setup_2.07.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.07/VideoStudio_Setup_2.07.exe
+# v2.08 修复：更新地址、记住参数、8K 编码被冲、MP3 音频采样率、跨平台变速 0.5 倍等问题
+2.08|VideoStudio_Setup_2.08.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.08/VideoStudio_Setup_2.08.exe
