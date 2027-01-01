@@ -795,7 +795,8 @@ public static class FfmpegService
         string codec = codecMatch.Success ? codecMatch.Groups[1].Value : "未知";
         info.Codec = DisplayCodec(codec);
         string lowLine = videoLine.ToLowerInvariant();
-        if (lowLine.Contains("smpte2084") || lowLine.Contains("arib-std-b67") || lowLine.Contains("bt2020"))
+        // 只认真正的 HDR 传递函数（PQ / HLG）；BT.2020 只是广色域，普通 SDR 片也会带，不能据此判成 HDR
+        if (lowLine.Contains("smpte2084") || lowLine.Contains("arib-std-b67"))
         {
             info.IsHdr = true;
             info.HdrTransfer = lowLine.Contains("arib-std-b67") ? "arib-std-b67" : "smpte2084";
@@ -922,16 +923,20 @@ public static class FfmpegService
         }
         plan.FinalFps = targetFps;
 
-        int outW = o.Info.Width, outH = o.Info.Height;
+        // 转 90/270° 后画面宽高互换，后续画布方向、放大尺寸都要按互换后的有效宽高算
+        bool rot90 = o.Rotation == 90 || o.Rotation == 270;
+        int effW = rot90 ? o.Info.Height : o.Info.Width;
+        int effH = rot90 ? o.Info.Width : o.Info.Height;
+        int outW = effW, outH = effH;
         int canvasW = outW, canvasH = outH;
         if (o.Upscale)
         {
-            bool portrait = o.Info.Height > o.Info.Width;
+            bool portrait = effH > effW;
             canvasW = portrait ? o.TargetHeight : o.TargetWidth;
             canvasH = portrait ? o.TargetWidth : o.TargetHeight;
             outW = canvasW;
             outH = canvasH;
-            plan.NeedScale = o.Info.Width != canvasW || o.Info.Height != canvasH;
+            plan.NeedScale = effW != canvasW || effH != canvasH;
         }
         plan.OutWidth = outW;
         plan.OutHeight = outH;
@@ -954,9 +959,10 @@ public static class FfmpegService
         if (o.FlipV) plan.VideoFilters.Add("vflip");
         switch (o.Rotation)
         {
-            case 90: plan.VideoFilters.Add("rotate=PI/2"); break;
+            // 90/270° 要把输出画布也换成互换后的宽高，不然转过去的画面超出画布被裁掉
+            case 90: plan.VideoFilters.Add("rotate=PI/2:ow=ih:oh=iw"); break;
             case 180: plan.VideoFilters.Add("rotate=PI"); break;
-            case 270: plan.VideoFilters.Add("rotate=-PI/2"); break;
+            case 270: plan.VideoFilters.Add("rotate=-PI/2:ow=ih:oh=iw"); break;
         }
         if (o.CropScale < 0.99)
         {
@@ -1063,7 +1069,7 @@ public static class FfmpegService
         // ---- 6. 放大：zscale(zimg) Lanczos 多线程缩放，比 swscale Lanczos 快 2~3 倍
         if (o.Upscale && plan.NeedScale)
         {
-            FitSize(o.Info.Width, o.Info.Height, canvasW, canvasH, out int fw, out int fh);
+            FitSize(effW, effH, canvasW, canvasH, out int fw, out int fh);
             string scaler = o.Quality == QualityPreset.Ultra ? "lanczos" : "bicubic";
             plan.VideoFilters.Add($"zscale=w={fw}:h={fh}:filter={scaler}");
             if (fw != canvasW || fh != canvasH)
@@ -1499,20 +1505,20 @@ public static class FfmpegService
         else if (hasAudio && !isGif)
         {
             if (!string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
-            bool keepMoov = o.OutputFormat is OutFormat.Mp4 or OutFormat.Mov;
-            string fast = keepMoov ? " -movflags +faststart" : "";
-            if (o.Audio == AudioMode.Lossless) sb.Append(" -c:a flac -sample_fmt s32 -compression_level 3 -ar 96000 -ac 2" + fast);
-            else if (o.Audio == AudioMode.Lossless192) sb.Append(" -c:a flac -sample_fmt s32 -compression_level 3 -ar 192000 -ac 2" + fast);
+            if (o.Audio == AudioMode.Lossless) sb.Append(" -c:a flac -sample_fmt s32 -compression_level 3 -ar 96000 -ac 2");
+            else if (o.Audio == AudioMode.Lossless192) sb.Append(" -c:a flac -sample_fmt s32 -compression_level 3 -ar 192000 -ac 2");
             // 杜比 5.1：E-AC-3 / 48kHz / 6 声道 / 640kbps —— 对上 B站「杜比全景声」投稿要求（5.1、48k、320k 以上）
-            else if (o.Audio == AudioMode.Dolby51) sb.Append(" -c:a eac3 -b:a 640k -ar 48000 -ac 6" + fast);
+            else if (o.Audio == AudioMode.Dolby51) sb.Append(" -c:a eac3 -b:a 640k -ar 48000 -ac 6");
             else if (o.Audio == AudioMode.Off)
             {
                 // 原声不加工：没挂任何滤镜/音量调整时直接复制原音轨，避免二次压缩
-                if (string.IsNullOrEmpty(af)) sb.Append(" -c:a copy" + fast);
-                else sb.Append(" -c:a aac -b:a 320k -ar 48000 -ac 2" + fast);
+                if (string.IsNullOrEmpty(af)) sb.Append(" -c:a copy");
+                else sb.Append(" -c:a aac -b:a 320k -ar 48000 -ac 2");
             }
-            else sb.Append(" -c:a aac -b:a 320k -ar 48000 -ac 2" + fast);
+            else sb.Append(" -c:a aac -b:a 320k -ar 48000 -ac 2");
         }
+        // MP4/MOV 把 moov 头放到文件开头（faststart），没音轨的视频也一样加，在线播放不用等整个下完
+        if (o.OutputFormat is OutFormat.Mp4 or OutFormat.Mov) sb.Append(" -movflags +faststart");
         if (o.LimitSeconds > 0.01) sb.Append(" -t ").Append(o.LimitSeconds.ToString("0.###", Inv));
         sb.Append(' ').Append(Quote(o.OutputPath));
         return sb.ToString();
@@ -1575,16 +1581,21 @@ public static class FfmpegService
         var sw = Stopwatch.StartNew();
         if (string.IsNullOrWhiteSpace(o.OutputDirectory))
         {
-            o.OutputDirectory = Path.GetDirectoryName(o.InputPath) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+            var srcDir = Path.GetDirectoryName(o.InputPath);
+            o.OutputDirectory = !string.IsNullOrWhiteSpace(srcDir) ? srcDir
+                : Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
         }
-        Directory.CreateDirectory(o.OutputDirectory);
+        if (!string.IsNullOrWhiteSpace(o.OutputDirectory)) Directory.CreateDirectory(o.OutputDirectory);
         if (string.IsNullOrWhiteSpace(o.OutputPath))
         {
             o.OutputPath = BuildOutputPath(o);
         }
 
         double duration = o.Info?.Duration ?? 0;
+        // 进度时长要扣掉自定义片段的起点，再按变速折算，不然进度条和剩余时间算不准
+        if (o.StartSeconds > 0.01 && duration > 0) duration -= o.StartSeconds;
         if (o.LimitSeconds > 0.01 && duration > 0) duration = Math.Min(duration, o.LimitSeconds);
+        if (Math.Abs(o.Speed - 1.0) > 0.01 && duration > 0) duration /= Math.Clamp(o.Speed, 0.5, 2.0);
         if (duration <= 0) duration = 0;
 
         bool retried = false;
@@ -1901,6 +1912,11 @@ public static class FfmpegService
                 case ':': sb.Append("\\:"); break;
                 case '\'': sb.Append("\\'"); break;
                 case '%': sb.Append("\\%"); break;
+                // 逗号/分号/方括号在滤镜链里是分隔符，不转义会把整条链打断
+                case ',': sb.Append("\\,"); break;
+                case ';': sb.Append("\\;"); break;
+                case '[': sb.Append("\\["); break;
+                case ']': sb.Append("\\]"); break;
                 // 回车换行会让 drawtext 的参数直接断开（整条滤镜链报错），压成空格
                 case '\r':
                 case '\n': sb.Append(' '); break;
