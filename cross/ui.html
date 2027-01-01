@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>超清视频工坊</title>
+<style>
+  :root{
+    --bg:#0f1117; --card:#171a23; --card2:#1d212c; --line:#262b38;
+    --text:#e8eaf0; --sub:#9aa2b2; --accent:#4d8dff; --accent2:#7b5cff;
+    --ok:#39d98a; --warn:#ffb020; --err:#ff5c5c;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  body{margin:0;background:radial-gradient(1200px 600px at 20% -10%,#1b2a4a 0%,#0f1117 55%) fixed;
+       color:var(--text);font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+  header{display:flex;align-items:center;gap:12px;padding:18px 24px 6px}
+  header h1{font-size:20px;margin:0;letter-spacing:.5px}
+  .pill{font-size:12px;color:var(--sub);border:1px solid var(--line);border-radius:999px;padding:2px 10px}
+  main{max-width:1100px;margin:0 auto;padding:12px 20px 40px;display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:860px){main{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--card),var(--card2));border:1px solid var(--line);
+        border-radius:14px;padding:14px 16px}
+  .card h2{font-size:13px;margin:0 0 10px;color:var(--sub);font-weight:600;letter-spacing:.4px}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0}
+  .row > label{color:var(--sub);font-size:13px;flex:0 0 auto}
+  select,input[type=text],input[type=number]{background:#11141c;border:1px solid var(--line);color:var(--text);
+        border-radius:9px;padding:7px 9px;font-size:13px;min-width:0;flex:1}
+  select:focus,input:focus{outline:none;border-color:var(--accent)}
+  input[type=range]{flex:1;accent-color:var(--accent)}
+  .val{font-size:12px;color:var(--sub);width:48px;text-align:right}
+  .switch{position:relative;width:44px;height:24px;flex:0 0 auto}
+  .switch input{display:none}
+  .switch span{position:absolute;inset:0;background:#2a3040;border-radius:999px;transition:.18s;cursor:pointer}
+  .switch span:after{content:"";position:absolute;width:18px;height:18px;left:3px;top:3px;
+        background:#8a93a6;border-radius:50%;transition:.18s}
+  .switch input:checked + span{background:linear-gradient(90deg,var(--accent),var(--accent2))}
+  .switch input:checked + span:after{left:23px;background:#fff}
+  button{background:#202634;color:var(--text);border:1px solid var(--line);border-radius:10px;
+        padding:9px 14px;font-size:13px;cursor:pointer;transition:.15s}
+  button:hover{border-color:#3a4358}
+  button.primary{background:linear-gradient(90deg,var(--accent),var(--accent2));border:none;color:#fff;font-weight:600}
+  button.danger{color:#ffb3b3}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  .wide{grid-column:1/-1}
+  .filebox{display:flex;gap:10px;align-items:center}
+  .filebox .name{flex:1;color:var(--text);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .info{color:var(--sub);font-size:12px;margin-top:6px;min-height:18px}
+  .bar{height:10px;background:#11141c;border-radius:999px;overflow:hidden;border:1px solid var(--line)}
+  .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .3s}
+  .stat{display:flex;gap:18px;color:var(--sub);font-size:12px;margin-top:8px;flex-wrap:wrap}
+  .stat b{color:var(--text);font-weight:600}
+  .log{background:#0b0d12;border:1px solid var(--line);border-radius:10px;padding:10px;height:110px;
+       overflow:auto;font:12px/1.5 ui-monospace,Consolas,monospace;color:#8f98a8;white-space:pre-wrap}
+  .hint{color:var(--sub);font-size:12px;margin:4px 0 0}
+  .hidden{display:none!important}
+  .badge{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid var(--line);color:var(--sub)}
+  .badge.ok{color:var(--ok);border-color:#23503c}
+  .badge.err{color:var(--err);border-color:#5a2a2a}
+</style>
+</head>
+<body>
+<header>
+  <h1>超清视频工坊</h1>
+  <span class="pill" id="ver">v—</span>
+  <span class="pill" id="os">—</span>
+  <span style="flex:1"></span>
+  <span class="badge" id="engine">引擎检测中…</span>
+</header>
+
+<main>
+  <section class="card wide">
+    <h2>源视频</h2>
+    <div class="filebox">
+      <button id="pickBtn">选择视频…</button>
+      <span class="name" id="fileName">还没有选视频</span>
+      <input type="file" id="fileInput" class="hidden" accept="video/*,audio/*">
+    </div>
+    <div class="info" id="fileInfo"></div>
+  </section>
+
+  <section class="card">
+    <h2>画面效果</h2>
+    <div class="row">
+      <label>动态模糊</label>
+      <div class="switch"><input type="checkbox" id="blurOn" checked><span></span></div>
+    </div>
+    <div class="row">
+      <label>模糊模式</label>
+      <select id="blurMode"><option value="1">时间模糊（拖影）</option><option value="2">定向模糊（运动感）</option></select>
+    </div>
+    <div class="row"><label>强度</label><input type="range" id="blurStrength" min="1" max="100" value="60"><span class="val" id="blurStrengthV">60</span></div>
+    <div class="row"><label>角度</label><input type="range" id="blurAngle" min="0" max="180" value="0"><span class="val" id="blurAngleV">0°</span></div>
+    <div class="row">
+      <label>超分放大</label>
+      <select id="scale"><option value="4k">4K（3840×2160）</option><option value="2k">2K（2560×1440）</option>
+        <option value="1080">1080P（1920×1080）</option><option value="off">不放大</option></select>
+    </div>
+    <div class="row"><label>锐化</label><input type="range" id="sharp" min="0" max="100" value="55"><span class="val" id="sharpV">55</span></div>
+    <div class="row">
+      <label>插帧</label>
+      <div class="switch"><input type="checkbox" id="fpsOn" checked><span></span></div>
+    </div>
+    <div class="row">
+      <label>目标帧率</label>
+      <select id="fps"><option value="60">60 帧</option><option value="120" selected>120 帧</option><option value="144">144 帧</option></select>
+    </div>
+    <div class="row">
+      <label>插帧质量</label>
+      <select id="fpsq"><option value="0">极速·帧混合</option><option value="1">高精度</option><option value="2">高质量</option></select>
+    </div>
+    <div class="row">
+      <label>黑白灰阶</label>
+      <div class="switch"><input type="checkbox" id="gray"><span></span></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>编码与格式</h2>
+    <div class="row">
+      <label>编码格式</label>
+      <select id="codec"><option value="0">H.264（兼容最好）</option><option value="1">HEVC / H.265</option></select>
+    </div>
+    <div class="row">
+      <label>硬件加速</label>
+      <select id="accel"><option value="0">自动</option><option value="1">纯 CPU</option></select>
+    </div>
+    <div class="row">
+      <label>编码档位</label>
+      <select id="quality"><option value="0">极速</option><option value="1">均衡</option><option value="2">高画质</option></select>
+    </div>
+    <div class="row">
+      <label>HDR</label>
+      <select id="hdr"><option value="0">关闭</option><option value="1">观感增强</option>
+        <option value="2">观感强效</option><option value="3">HDR10（10bit）</option></select>
+    </div>
+    <div class="row">
+      <label>视频码率</label>
+      <select id="bitrateMode"><option value="0">自动</option><option value="1">手动</option></select>
+    </div>
+    <div class="row hidden" id="bitrateRow"><label>码率 Mbps</label>
+      <input type="number" id="bitrate" min="1" max="250" value="60"></div>
+    <div class="row">
+      <label>输出格式</label>
+      <select id="format"><option value="0">MP4</option><option value="1">MKV</option><option value="2">MOV</option>
+        <option value="3">WebM</option><option value="4">GIF</option><option value="5">MP3</option><option value="6">AVI</option></select>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>音频</h2>
+    <div class="row">
+      <label>音频档位</label>
+      <select id="audio">
+        <option value="0">关闭 · 原始音质</option>
+        <option value="1">音频超分 · AAC 320k</option>
+        <option value="2">无损 · FLAC 32bit/96kHz</option>
+        <option value="3">无损 · FLAC 32bit/192kHz（母带）</option>
+        <option value="4">母带精修</option>
+        <option value="5">手动调节</option>
+        <option value="6">杜比 5.1 · E-AC-3 640k（B站杜比音效）</option>
+      </select>
+    </div>
+    <div class="row"><label>音量</label><input type="range" id="vol" min="0" max="100" value="50"><span class="val" id="volV">0dB</span></div>
+    <div class="row">
+      <label>音效预设</label>
+      <select id="audioPreset">
+        <option value="0">无</option><option value="1">3D环绕</option><option value="2">超重低音</option><option value="3">浴室</option>
+        <option value="4">音乐厅</option><option value="5">听筒</option><option value="6">钢琴</option><option value="7">流行</option>
+        <option value="8">蓝调</option><option value="9">清澈人声</option>
+      </select>
+    </div>
+    <p class="hint">杜比 5.1 只能输出 MP4 / MKV / MOV。</p>
+  </section>
+
+  <section class="card">
+    <h2>剪辑与输出</h2>
+    <div class="row">
+      <label>处理范围</label>
+      <select id="rangeMode"><option value="0">整段</option><option value="1">只处理前 N 秒</option></select>
+    </div>
+    <div class="row hidden" id="rangeRow"><label>秒数</label><input type="number" id="rangeSec" min="1" value="3"></div>
+    <div class="row"><label>变速</label><input type="range" id="speed" min="50" max="200" step="5" value="100"><span class="val" id="speedV">100%</span></div>
+    <div class="row">
+      <label>旋转</label>
+      <select id="rotation"><option value="0">不旋转</option><option value="90">90°</option><option value="180">180°</option><option value="270">270°</option></select>
+    </div>
+    <div class="row"><label>镜像（水平）</label><div class="switch"><input type="checkbox" id="flipH"><span></span></div></div>
+    <div class="row"><label>字幕</label><input type="text" id="subtitle" placeholder="不填就没有字幕"></div>
+    <div class="row">
+      <label>字幕位置</label>
+      <select id="subPos"><option value="0">左上</option><option value="1">右上</option><option value="2">居中</option>
+        <option value="3" selected>左下</option><option value="4">右下</option></select>
+    </div>
+    <div class="row"><label>输出目录</label><input type="text" id="outDir" placeholder="默认放桌面"></div>
+    <div class="row"><label>文件名</label><input type="text" id="outName" placeholder="不填自动命名"></div>
+  </section>
+
+  <section class="card wide">
+    <h2>处理</h2>
+    <div class="bar"><i id="barFill"></i></div>
+    <div class="stat">
+      <span>进度 <b id="pct">0%</b></span>
+      <span>已用 <b id="elapsed">—</b></span>
+      <span>剩余 <b id="eta">—</b></span>
+      <span>速度 <b id="fpsv">—</b></span>
+      <span>状态 <b id="state">空闲</b></span>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="startBtn" disabled>开始处理</button>
+      <button class="danger" id="cancelBtn" disabled>取消</button>
+      <button id="openBtn" disabled>打开输出文件夹</button>
+    </div>
+    <div class="log" id="log">（日志会显示在这里）</div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let state = { path:"", info:null, job:null, polling:null, outPath:"" };
+
+// 滑块显示
+const bindRange = (id, fmt) => {
+  const el = $(id), v = $(id + "V");
+  const upd = () => v.textContent = fmt ? fmt(el.value) : el.value;
+  el.addEventListener("input", upd); upd();
+};
+bindRange("blurStrength");
+bindRange("blurAngle", v => v + "°");
+bindRange("sharp");
+bindRange("vol", v => Math.round((v - 50) / 4 * 10) / 10 + "dB");
+bindRange("speed", v => v + "%");
+
+$("bitrateMode").addEventListener("change", e => $("bitrateRow").classList.toggle("hidden", e.target.value !== "1"));
+$("rangeMode").addEventListener("change", e => $("rangeRow").classList.toggle("hidden", e.target.value !== "1"));
+["blurOn","fpsOn"].forEach(id => $(id).addEventListener("change", refreshEnabled));
+function refreshEnabled(){
+  const b = $("blurOn").checked, f = $("fpsOn").checked;
+  $("blurMode").disabled = !b; $("blurStrength").disabled = !b; $("blurAngle").disabled = !b;
+  $("fps").disabled = !f; $("fpsq").disabled = !f;
+}
+refreshEnabled();
+
+const log = s => {
+  const el = $("log");
+  el.textContent += (el.textContent ? "\n" : "") + s;
+  el.scrollTop = el.scrollHeight;
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-12000);
+};
+
+async function api(path, opt){
+  const r = await fetch(path, opt);
+  const t = await r.text();
+  try { return JSON.parse(t); } catch { return { ok:false, error:t }; }
+}
+
+// 版本/系统/引擎
+(async () => {
+  const s = await api("/api/status");
+  $("ver").textContent = "v" + s.version;
+  $("os").textContent = s.os;
+  $("engine").textContent = s.engine ? "处理引擎已就绪" : "找不到 ffmpeg";
+  $("engine").className = "badge " + (s.engine ? "ok" : "err");
+  if (s.enginePath) log("引擎: " + s.enginePath);
+})();
+
+// 选视频 → 上传到本机服务（不上网）
+$("pickBtn").onclick = () => $("fileInput").click();
+$("fileInput").onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("fileName").textContent = f.name + "（上传中…）";
+  $("startBtn").disabled = true;
+  const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method:"POST", body:f });
+  const j = await r.json().catch(() => ({ ok:false }));
+  if (!j.ok){ $("fileName").textContent = "上传失败"; log("上传失败: " + (j.error || "未知")); return; }
+  state.path = j.path;
+  $("fileName").textContent = f.name;
+  await probe();
+};
+
+async function probe(){
+  $("fileInfo").textContent = "读取视频信息…";
+  const j = await api("/api/probe?path=" + encodeURIComponent(state.path));
+  if (!j.ok){ $("fileInfo").textContent = "读取失败: " + (j.error || "未知"); return; }
+  state.info = j.info;
+  const i = j.info;
+  $("fileInfo").textContent =
+    `${i.width}×${i.height} · ${(+i.fps).toFixed(2)}fps · ${(+i.duration).toFixed(1)}秒 · ${i.codec} · ` +
+    (i.hasAudio ? "有音轨" : "无音轨") + ` · ${(i.sizeBytes/1048576).toFixed(1)}MB`;
+  $("startBtn").disabled = false;
+}
+
+function collect(){
+  return {
+    path: state.path,
+    blur: $("blurOn").checked ? +$("blurMode").value : 0,
+    blurStrength: +$("blurStrength").value,
+    blurAngle: +$("blurAngle").value,
+    scale: $("scale").value,
+    sharp: +$("sharp").value,
+    fpsOn: $("fpsOn").checked,
+    fps: +$("fps").value,
+    fpsq: +$("fpsq").value,
+    gray: $("gray").checked,
+    codec: +$("codec").value,
+    accel: +$("accel").value,
+    quality: +$("quality").value,
+    hdr: +$("hdr").value,
+    bitrate: $("bitrateMode").value === "1" ? +$("bitrate").value : 0,
+    format: +$("format").value,
+    audio: +$("audio").value,
+    vol: +$("vol").value,
+    audioPreset: +$("audioPreset").value,
+    rangeMode: +$("rangeMode").value,
+    rangeSec: +$("rangeSec").value,
+    speed: +$("speed").value / 100,
+    rotation: +$("rotation").value,
+    flipH: $("flipH").checked,
+    subtitle: $("subtitle").value,
+    subPos: +$("subPos").value,
+    outDir: $("outDir").value,
+    outName: $("outName").value
+  };
+}
+
+$("startBtn").onclick = async () => {
+  $("startBtn").disabled = true; $("cancelBtn").disabled = false; $("openBtn").disabled = true;
+  $("log").textContent = "";
+  log("开始处理…");
+  const j = await api("/api/start", {
+    method:"POST", headers:{ "Content-Type":"application/json" },
+    body: JSON.stringify(collect())
+  });
+  if (!j.ok){
+    log("启动失败: " + (j.error || "未知"));
+    $("startBtn").disabled = false; $("cancelBtn").disabled = true; return;
+  }
+  poll();
+};
+
+$("cancelBtn").onclick = async () => { await api("/api/cancel", { method:"POST" }); log("已请求取消…"); };
+
+function poll(){
+  clearInterval(state.polling);
+  state.polling = setInterval(async () => {
+    const j = await api("/api/progress");
+    if (!j.ok) return;
+    const p = j.progress || {};
+    const ratio = p.ratio || 0;
+    $("barFill").style.width = (ratio * 100).toFixed(1) + "%";
+    $("pct").textContent = (ratio * 100).toFixed(1) + "%";
+    $("elapsed").textContent = p.elapsed ? p.elapsed.toFixed(1) + "s" : "—";
+    $("eta").textContent = p.eta != null && p.eta > 0 ? p.eta.toFixed(1) + "s" : "—";
+    $("fpsv").textContent = p.fps ? p.fps.toFixed(1) + "fps" : "—";
+    $("state").textContent = p.state || "—";
+    if (p.logs && p.logs.length) p.logs.forEach(l => log(l));
+    if (p.state === "完成" || p.state === "失败" || p.state === "已取消"){
+      clearInterval(state.polling);
+      $("startBtn").disabled = !state.path;
+      $("cancelBtn").disabled = true;
+      if (p.output){ state.outPath = p.output; $("openBtn").disabled = false; log("输出: " + p.output); }
+      $("barFill").style.width = (p.state === "完成" ? 100 : ratio * 100) + "%";
+    }
+  }, 600);
+}
+
+$("openBtn").onclick = () => api("/api/open?path=" + encodeURIComponent(state.outPath), { method:"POST" });
+</script>
+</body>
+</html>

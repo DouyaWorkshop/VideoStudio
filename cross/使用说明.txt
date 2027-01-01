@@ -1,0 +1,43 @@
+超清视频工坊 v2.07 · Linux / macOS 版
+
+【为什么这几个文件有后缀了】
+Windows 靠 .exe 认程序，Linux 和 macOS 不靠扩展名，靠“可执行权限”。
+现在用的都是大家看得懂的形式：
+  .app.zip  = 苹果的应用程序包，解压后双击就能开
+  .tar.gz   = Linux 的压缩包，解压后就能开
+
+【macOS 怎么用】
+1. 先看你的 Mac 是什么芯片：左上角苹果标志 → 关于本机 → 看“芯片/处理器”
+   - 写 M1 / M2 / M3 / M4 → 用 VideoStudio_2.07_macos-arm64.app.zip
+   - 写 Intel → 用 VideoStudio_2.07_macos-intel.app.zip
+2. 双击 zip 解压，得到“VideoStudio.app”
+3. 把它拖进“应用程序”文件夹
+4. 第一次打开：右键 VideoStudio.app → 打开 → 弹窗里再点“打开”
+   （苹果会拦一次没签名的软件，点一次“打开”以后就不拦了）
+5. 界面会自动在浏览器里打开
+
+macOS 版已经把 ffmpeg 和 yt-dlp 打进包里了，不用另外装 Homebrew。
+第一次处理视频时，程序会先把内置的 ffmpeg 解到 ~/.local/share/VideoStudio/bin，多等几秒就行。
+如果提示「无法打开，因为无法验证开发者」：右键 VideoStudio.app → 打开 → 弹窗里再点「打开」。
+
+【Linux 怎么用】
+如果下载到的是两个分卷（VideoStudio_2.07_linux-x64.tar.gz.part1 和 .part2，
+因为 Gitee 单个附件最多 100MB，完整包 142MB 超了），先合并再解压：
+  cat VideoStudio_2.07_linux-x64.tar.gz.part* > VideoStudio_2.07_linux-x64.tar.gz
+然后：
+  tar -xzf VideoStudio_2.07_linux-x64.tar.gz
+  chmod +x VideoStudio
+  ./VideoStudio
+手里本来就是完整 tar.gz 的话，直接从 tar -xzf 开始即可。
+不带参数运行 = 自动用浏览器打开界面；加 --cli = 命令行模式。
+Linux 版已经把 ffmpeg 和 yt-dlp 打进去了，不用另外装。
+
+【Windows 用户不用看这个文件夹】
+Windows 直接用桌面上的「超清视频工坊.exe」或安装包，那是原生的窗口界面，比这个网页版更好用。
+
+【通用说明】
+- 全程本地处理，不上传任何视频到服务器
+- 界面上能调：动态模糊、超分、插帧、黑白灰阶、HDR、码率、音频（含杜比 5.1）、格式、变速、旋转、镜像、字幕、输出文件名
+- 遇到打不开：先把报错截图发我，按日志定位
+
+版本 2.07
