@@ -7,10 +7,10 @@
     <Nullable>disable</Nullable>
     <AssemblyName>VideoStudio</AssemblyName>
     <RootNamespace>VideoStudio</RootNamespace>
-    <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
-    <Version>2.08</Version>
-    <FileVersion>2.08.0.0</FileVersion>
-    <AssemblyVersion>2.08.0.0</AssemblyVersion>
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <Version>2.30</Version>
+    <FileVersion>2.30.0.0</FileVersion>
+    <AssemblyVersion>2.30.0.0</AssemblyVersion>
     <AssemblyTitle>超清视频工坊（跨平台版）</AssemblyTitle>
     <Product>超清视频工坊</Product>
     <Company>超清视频工坊</Company>
@@ -28,29 +28,23 @@
   <ItemGroup>
     <Compile Include="..\src\Ffmpeg.cs" Link="Ffmpeg.cs" />
     <Compile Include="..\src\CliRunner.cs" Link="CliRunner.cs" />
+    <Compile Include="..\src\AudioConverter.cs" Link="AudioConverter.cs" />
     <Compile Include="..\src\AppVersion.cs" Link="AppVersion.cs" />
   </ItemGroup>
 
+  <!-- 跨平台浏览器界面没有在线下载，所以只内嵌 ffmpeg，不再塞用不上的 yt-dlp -->
+  <!-- 不加 Exists 条件：缺少内嵌 ffmpeg 时直接构建失败，避免打出一个运行时缺引擎的包 -->
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
-    <EmbeddedResource Include="..\src\tools\ffmpeg.exe" LogicalName="ffmpeg.exe" Condition="Exists('..\src\tools\ffmpeg.exe')" />
-    <EmbeddedResource Include="..\src\tools\yt-dlp.exe" LogicalName="yt-dlp.exe" Condition="Exists('..\src\tools\yt-dlp.exe')" />
+    <EmbeddedResource Include="..\src\tools\ffmpeg.exe" LogicalName="ffmpeg.exe" />
   </ItemGroup>
-  <!-- 按目标平台内嵌各自的 ffmpeg / yt-dlp，运行时解包到 ~/.local/share/VideoStudio/bin -->
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-x64'">
-    <EmbeddedResource Include="tools\ffmpeg-linux-x64" LogicalName="ffmpeg.bin" Condition="Exists('tools\ffmpeg-linux-x64')" />
-    <!-- Linux 包不带 yt-dlp（跨平台版界面没有在线下载，塞进去白占 41MB 体积） -->
-  </ItemGroup>
-  <ItemGroup Condition="'$(RuntimeIdentifier)' == 'linux-arm64'">
-    <EmbeddedResource Include="tools\ffmpeg-linux-arm64" LogicalName="ffmpeg.bin" Condition="Exists('tools\ffmpeg-linux-arm64')" />
-    <EmbeddedResource Include="tools\yt-dlp-linux-arm64" LogicalName="yt-dlp.bin" Condition="Exists('tools\yt-dlp-linux-arm64')" />
+    <EmbeddedResource Include="tools\ffmpeg-linux-x64" LogicalName="ffmpeg.bin" />
   </ItemGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-x64'">
-    <EmbeddedResource Include="tools\ffmpeg-macos-x64" LogicalName="ffmpeg.bin" Condition="Exists('tools\ffmpeg-macos-x64')" />
-    <EmbeddedResource Include="tools\yt-dlp-macos" LogicalName="yt-dlp.bin" Condition="Exists('tools\yt-dlp-macos')" />
+    <EmbeddedResource Include="tools\ffmpeg-macos-x64" LogicalName="ffmpeg.bin" />
   </ItemGroup>
   <ItemGroup Condition="'$(RuntimeIdentifier)' == 'osx-arm64'">
-    <EmbeddedResource Include="tools\ffmpeg-macos-arm64" LogicalName="ffmpeg.bin" Condition="Exists('tools\ffmpeg-macos-arm64')" />
-    <EmbeddedResource Include="tools\yt-dlp-macos" LogicalName="yt-dlp.bin" Condition="Exists('tools\yt-dlp-macos')" />
+    <EmbeddedResource Include="tools\ffmpeg-macos-arm64" LogicalName="ffmpeg.bin" />
   </ItemGroup>
 
 </Project>

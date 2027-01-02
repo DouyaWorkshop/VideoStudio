@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace VideoStudio;
 
@@ -24,7 +25,14 @@ internal static class Program
 
         // 服务模式（图形界面走浏览器）
         var server = new WebServer();
-        int port = server.Start();
+        int port;
+        try { port = server.Start(); }
+        catch (Exception ex)
+        {
+            Console.WriteLine("启动本机界面服务失败：" + ex.Message);
+            Console.WriteLine("可能是端口被占用或没有监听本机地址的权限，稍后再试。");
+            return 1;
+        }
         var line = $"超清视频工坊 v{AppVersion.Text} 已启动：{server.Url}";
         Console.WriteLine(line);
         Console.WriteLine("界面开在浏览器里，关掉这个窗口或按 Ctrl+C 就退出。");
@@ -43,7 +51,16 @@ internal static class Program
 
         var quit = new ManualResetEventSlim(false);
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; quit.Set(); };
+        PosixSignalRegistration sigterm = null, sigint = null;
+        try
+        {
+            sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx => { ctx.Cancel = true; quit.Set(); });
+            if (!OperatingSystem.IsWindows())
+                sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, ctx => { ctx.Cancel = true; quit.Set(); });
+        }
+        catch { }
         quit.Wait();
+        try { sigterm?.Dispose(); sigint?.Dispose(); } catch { }
         return 0;
     }
 
@@ -60,12 +77,15 @@ internal static class Program
         Console.WriteLine();
         Console.WriteLine("命令行参数：");
         Console.WriteLine("  --input/--out/--name   输入文件 / 输出目录 / 输出文件名");
-        Console.WriteLine("  --scale   4k|2k|1080|off        --fps  60|120|144|off");
-        Console.WriteLine("  --fpsq    0 帧混合|1 高精度|2 高质量   --blur 0|1|2");
+        Console.WriteLine("  --scale   4k|2k|1080|off        --fps  数字（如 60/120/144/240，最高 360）或 off");
+        Console.WriteLine("  --fpsq    blend 帧混合|high 高精度|std 均衡   --blur 0|1|2");
         Console.WriteLine("  --strength/--angle/--sharp     模糊强度/角度/锐化");
-        Console.WriteLine("  --gray on|off                   --codec 0 H264|1 HEVC");
-        Console.WriteLine("  --accel   0 自动|1 纯CPU          --quality 0 极速|1 均衡|2 高画质");
-        Console.WriteLine("  --hdr     0|1|2|3                --bitrate 码率Mbps");
-        Console.WriteLine("  --audio   0|1|2|3|4|5|dolby      --range 秒数");
+        Console.WriteLine("  --gray on|off / --graystyle 0~6  黑白开关/影调档位");
+        Console.WriteLine("  --codec 0 H264|1 HEVC           --accel 0 自动|1 纯CPU");
+        Console.WriteLine("  --quality 0 极速|1 均衡|2 高画质  --hdr 0|1|2|3");
+        Console.WriteLine("  --bitrate 码率Mbps              --audio 0|1|2|3|4|5|dolby");
+        Console.WriteLine("  --format 0 MP4|1 MKV|2 MOV|3 WebM|4 GIF|5 MP3|6 AVI");
+        Console.WriteLine("  --audio-format mp3|flac|wav|aac|ogg  单独转音频格式（配 --audio-quality std|high|small）");
+        Console.WriteLine("  --range 秒数（只处理前几秒）");
     }
 }

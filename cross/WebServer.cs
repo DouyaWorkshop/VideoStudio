@@ -15,7 +15,10 @@ internal sealed class WebServer
 {
     private HttpListener _listener;
     private int _port;
-    private string _ffmpeg;
+    private volatile string _ffmpeg;
+    private static string _uiCache;
+    private bool _qsvProbed, _qsvValue;
+    private const long MaxUploadBytes = 4L * 1024 * 1024 * 1024;
 
     // ---- 任务状态（单任务） ----
     private readonly object _lock = new();
@@ -90,7 +93,7 @@ internal sealed class WebServer
             if (path == "/api/start") { await StartJobAsync(ctx); return; }
             if (path == "/api/progress") { WriteJson(ctx, ProgressJson(ctx.Request.QueryString["since"])); return; }
             if (path == "/api/cancel") { Cancel(); WriteJson(ctx, Ok()); return; }
-            if (path == "/api/open") { OpenFolder(ctx.Request.QueryString["path"]); WriteJson(ctx, Ok()); return; }
+            if (path == "/api/open") { WriteJson(ctx, OpenFolder(ctx.Request.QueryString["path"]) ? Ok() : Err("文件夹不存在或打不开")); return; }
             WriteText(ctx, 404, "text/plain; charset=utf-8", "not found");
         }
         catch (Exception ex)
@@ -101,21 +104,29 @@ internal sealed class WebServer
 
     private static string LoadUi()
     {
+        if (_uiCache != null) return _uiCache;
         var asm = Assembly.GetExecutingAssembly();
         using var s = asm.GetManifestResourceStream("ui.html");
         if (s == null) return "<h1>界面资源缺失</h1>";
         using var r = new StreamReader(s, Encoding.UTF8);
-        return r.ReadToEnd();
+        _uiCache = r.ReadToEnd();
+        return _uiCache;
     }
 
     private static void WriteText(HttpListenerContext ctx, int code, string type, string body)
     {
         var bytes = Encoding.UTF8.GetBytes(body);
-        ctx.Response.StatusCode = code;
-        ctx.Response.ContentType = type;
-        ctx.Response.ContentLength64 = bytes.Length;
-        ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
-        ctx.Response.OutputStream.Close();
+        try
+        {
+            ctx.Response.StatusCode = code;
+            ctx.Response.ContentType = type;
+            ctx.Response.ContentLength64 = bytes.Length;
+            ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+        }
+        finally
+        {
+            try { ctx.Response.OutputStream.Close(); } catch { }
+        }
     }
 
     private static void WriteJson(HttpListenerContext ctx, object obj)
@@ -124,9 +135,21 @@ internal sealed class WebServer
     private static object Ok() => new { ok = true };
     private static object Err(string msg) => new { ok = false, error = msg };
 
+    private string GetFfmpeg()
+    {
+        string f = _ffmpeg;
+        if (!string.IsNullOrEmpty(f) && File.Exists(f)) return f;
+        lock (_lock)
+        {
+            if (!string.IsNullOrEmpty(_ffmpeg) && File.Exists(_ffmpeg)) return _ffmpeg;
+            _ffmpeg = FfmpegService.EnsureFfmpeg();
+            return _ffmpeg;
+        }
+    }
+
     private object StatusJson()
     {
-        try { _ffmpeg = FfmpegService.EnsureFfmpeg(); } catch { _ffmpeg = null; }
+        try { _ffmpeg = GetFfmpeg(); } catch { _ffmpeg = null; }
         string os = OperatingSystem.IsWindows() ? "Windows" : OperatingSystem.IsMacOS() ? "macOS" : "Linux";
         return new
         {
@@ -141,24 +164,54 @@ internal sealed class WebServer
     // ---- 上传：浏览器把文件 POST 过来，落到本机临时目录 ----
     private async Task UploadAsync(HttpListenerContext ctx)
     {
+        if (ctx.Request.ContentLength64 > MaxUploadBytes)
+        {
+            WriteJson(ctx, Err("文件太大，超过 4GB 上限"));
+            return;
+        }
         string name = ctx.Request.QueryString["name"];
         if (string.IsNullOrWhiteSpace(name)) name = "input.mp4";
         name = Path.GetFileName(name);
+        if (name.Length > 120) name = name.Substring(name.Length - 120);
         string dir = Path.Combine(Path.GetTempPath(), "VideoStudio", "uploads");
         Directory.CreateDirectory(dir);
-        string target = Path.Combine(dir, $"{DateTime.Now:HHmmss}_{name}");
-        await using (var fs = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 20))
+        string safeName = string.Join("_", name.Split(Path.GetInvalidFileNameChars(), StringSplitOptions.RemoveEmptyEntries));
+        if (string.IsNullOrWhiteSpace(safeName)) safeName = "input.mp4";
+        string target = Path.Combine(dir, $"{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid().ToString("N").Substring(0, 4)}_{safeName}");
+        try
         {
-            await ctx.Request.InputStream.CopyToAsync(fs);
+            long total = 0;
+            await using (var fs = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+            {
+                var buf = new byte[1 << 20];
+                int n;
+                while ((n = await ctx.Request.InputStream.ReadAsync(buf, 0, buf.Length)) > 0)
+                {
+                    total += n;
+                    if (total > MaxUploadBytes)
+                    {
+                        fs.Close();
+                        try { File.Delete(target); } catch { }
+                        WriteJson(ctx, Err("文件太大，超过 4GB 上限"));
+                        return;
+                    }
+                    await fs.WriteAsync(buf, 0, n);
+                }
+            }
+            WriteJson(ctx, new { ok = true, path = target, name = safeName });
         }
-        WriteJson(ctx, new { ok = true, path = target, name });
+        catch
+        {
+            try { if (File.Exists(target)) File.Delete(target); } catch { }
+            throw;
+        }
     }
 
     private async Task ProbeAsync(HttpListenerContext ctx)
     {
         string path = ctx.Request.QueryString["path"];
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) { WriteJson(ctx, Err("文件不存在")); return; }
-        string ff = _ffmpeg ??= FfmpegService.EnsureFfmpeg();
+        string ff = GetFfmpeg();
         var info = await FfmpegService.ProbeAsync(ff, path);
         WriteJson(ctx, new
         {
@@ -179,22 +232,49 @@ internal sealed class WebServer
 
     private async Task StartJobAsync(HttpListenerContext ctx)
     {
+        bool busy;
         lock (_lock)
         {
-            if (_state == "运行中") { WriteJson(ctx, Err("已经有一个任务在跑")); return; }
+            busy = _state == "运行中" || _state == "准备中";
+            if (!busy) _state = "准备中";
         }
+        if (busy)
+        {
+            // 网络响应放在锁外，避免慢客户端把整个服务卡住
+            WriteJson(ctx, Err("已经有一个任务在跑"));
+            return;
+        }
+        try
+        {
+            await StartJobCoreAsync(ctx);
+        }
+        catch
+        {
+            lock (_lock) { if (_state == "准备中") _state = "空闲"; }
+            throw;
+        }
+    }
 
+    private void FailStart(HttpListenerContext ctx, string msg)
+    {
+        lock (_lock) { if (_state == "准备中") _state = "空闲"; }
+        WriteJson(ctx, Err(msg));
+    }
+
+    private async Task StartJobCoreAsync(HttpListenerContext ctx)
+    {
         string body;
         using (var r = new StreamReader(ctx.Request.InputStream, Encoding.UTF8))
             body = await r.ReadToEndAsync();
+        if (string.IsNullOrWhiteSpace(body)) { FailStart(ctx, "请求内容为空"); return; }
 
         using var doc = JsonDocument.Parse(body);
         var root = doc.RootElement;
 
         string input = Str(root, "path");
-        if (string.IsNullOrWhiteSpace(input) || !File.Exists(input)) { WriteJson(ctx, Err("源文件不见了")); return; }
+        if (string.IsNullOrWhiteSpace(input) || !File.Exists(input)) { FailStart(ctx, "源文件不见了"); return; }
 
-        string ff = _ffmpeg ??= FfmpegService.EnsureFfmpeg();
+        string ff = GetFfmpeg();
         var info = await FfmpegService.ProbeAsync(ff, input);
 
         var o = new ProcessOptions { InputPath = input, Info = info };
@@ -256,17 +336,28 @@ internal sealed class WebServer
         bool qsv = false;
         if (o.Accel != AccelMode.Cpu)
         {
-            try { qsv = await FfmpegService.ProbeQsvAsync(ff); } catch { }
+            bool probed;
+            lock (_lock) { probed = _qsvProbed; qsv = _qsvValue; }
+            if (!probed)
+            {
+                try { qsv = await FfmpegService.ProbeQsvAsync(ff); } catch { qsv = false; }
+                lock (_lock) { _qsvProbed = true; _qsvValue = qsv; }
+            }
         }
 
-        _cts = new CancellationTokenSource();
+        var newCts = new CancellationTokenSource();
+        CancellationTokenSource oldCts;
         lock (_lock)
         {
+            oldCts = _cts;
+            _cts = newCts;
             _state = "运行中"; _ratio = 0; _elapsed = 0; _eta = 0; _fps = 0; _output = "";
-            _logs.Clear(); _seq = 0;
+            _logs.Clear();
+            // _seq 保持全局递增，不归零，避免前端 since 游标和上一轮撞车
         }
+        try { oldCts?.Dispose(); } catch { }
 
-        var ct = _cts.Token;
+        var ct = newCts.Token;
         _ = Task.Run(async () =>
         {
             var sw = Stopwatch.StartNew();
@@ -306,7 +397,6 @@ internal sealed class WebServer
             {
                 lock (_lock) { _state = "已取消"; _eta = 0; }
                 PushLog("任务已取消");
-                try { lock (_lock) { } } catch { }
             }
             catch (Exception ex)
             {
@@ -343,19 +433,33 @@ internal sealed class WebServer
         }
     }
 
-    private void OpenFolder(string target)
+    private bool OpenFolder(string target)
     {
         try
         {
-            string dir = target;
-            if (string.IsNullOrWhiteSpace(dir)) return;
+            if (string.IsNullOrWhiteSpace(target)) return false;
+            string dir = Path.GetFullPath(target);
             if (File.Exists(dir)) dir = Path.GetDirectoryName(dir);
-            if (!Directory.Exists(dir)) return;
-            if (OperatingSystem.IsWindows()) Process.Start("explorer.exe", dir);
-            else if (OperatingSystem.IsMacOS()) Process.Start("open", dir);
-            else Process.Start("xdg-open", dir);
+            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
+            // 只允许打开用户目录/临时目录/挂载盘里的普通文件夹，不打开磁盘根目录
+            if (string.Equals(dir.TrimEnd(Path.DirectorySeparatorChar), Path.GetPathRoot(dir).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+                return false;
+            var psi = new ProcessStartInfo
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            if (OperatingSystem.IsWindows())
+            {
+                psi.FileName = "explorer.exe";
+                psi.Arguments = "\"" + dir.Replace("\"", "") + "\"";
+            }
+            else if (OperatingSystem.IsMacOS()) { psi.FileName = "open"; psi.ArgumentList.Add(dir); }
+            else { psi.FileName = "xdg-open"; psi.ArgumentList.Add(dir); }
+            using var p = Process.Start(psi);
+            return p != null;
         }
-        catch { }
+        catch { return false; }
     }
 
     private static string Str(JsonElement root, string key, string def = "")
