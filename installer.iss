@@ -1,5 +1,5 @@
 #define MyAppName "超清视频工坊"
-#define MyAppVersion "2.08"
+#define MyAppVersion "2.30"
 #define MyAppExe "VideoStudio.exe"
 
 [Setup]
@@ -11,7 +11,7 @@ DefaultDirName={autopf}\VideoStudio
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=installer
-OutputBaseFilename=超清视频工坊_安装包_v2.08
+OutputBaseFilename=超清视频工坊_安装包_v2.30
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
@@ -29,7 +29,7 @@ Source: "publish_dir\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
-Name: "{commondesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"; Tasks: desktopicon
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式:";

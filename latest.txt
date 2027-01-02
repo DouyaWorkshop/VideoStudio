@@ -1,2 +1,2 @@
-# v2.08 修复：更新地址、记住参数、8K 编码被冲、MP3 音频采样率、跨平台变速 0.5 倍等问题
-2.08|VideoStudio_Setup_2.08.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.08/VideoStudio_Setup_2.08.exe
+# v2.30 修复自动更新备用源问题
+2.30|VideoStudio_Setup_2.30.exe|https://gitee.com/liyuanzhi520/VideoStudio/releases/download/v2.30/VideoStudio_Setup_2.30.exe
