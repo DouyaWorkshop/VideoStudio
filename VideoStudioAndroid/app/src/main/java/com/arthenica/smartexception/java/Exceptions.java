@@ -24,8 +24,10 @@ public final class Exceptions {
             return "";
         }
         StringBuilder sb = new StringBuilder();
+        java.util.IdentityHashMap<Throwable, Boolean> seen = new java.util.IdentityHashMap<>();
         Throwable t = tr;
-        while (t != null) {
+        while (t != null && !seen.containsKey(t)) {
+            seen.put(t, Boolean.TRUE);
             for (StackTraceElement element : t.getStackTrace()) {
                 sb.append(element.toString()).append('\n');
             }
