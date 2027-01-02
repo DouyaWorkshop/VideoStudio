@@ -43,6 +43,25 @@ internal static class CliRunner
             string ff = FfmpegService.EnsureFfmpeg();
             L("ffmpeg=" + ff);
 
+            if (a.TryGetValue("audio-format", out var afmt))
+            {
+                int fmtIdx = AudioConverter.FormatIndex(afmt);
+                if (fmtIdx < 0) throw new ArgumentException("unknown --audio-format: " + afmt);
+                string qn = a.TryGetValue("audio-quality", out var aq) ? aq.ToLowerInvariant() : "std";
+                int qi = qn == "small" ? 0 : (qn == "high" ? 2 : 1);
+                string ext = AudioConverter.Extension(fmtIdx);
+                string outName = a.TryGetValue("name", out var an0) && !string.IsNullOrWhiteSpace(an0)
+                    ? an0 : Path.GetFileNameWithoutExtension(input) + "." + ext;
+                if (!string.Equals(Path.GetExtension(outName), "." + ext, StringComparison.OrdinalIgnoreCase))
+                    outName = Path.ChangeExtension(outName, "." + ext);
+                string outPath = Path.Combine(outDir, outName);
+                L("output=" + outPath);
+                var ap = await AudioConverter.ConvertAsync(ff, input, outPath, fmtIdx, qi, s => L("log: " + s), null, CancellationToken.None);
+                var afi = new FileInfo(ap);
+                L($"OK elapsed={sw.Elapsed.TotalSeconds:0.0}s size={afi.Length} path={ap}");
+                return 0;
+            }
+
             bool qsv = false;
             if (!a.TryGetValue("accel", out var accel) || !accel.Equals("cpu", StringComparison.OrdinalIgnoreCase))
             {
@@ -119,6 +138,17 @@ internal static class CliRunner
             if (a.TryGetValue("range", out var rv) && double.TryParse(rv, NumberStyles.Float, CultureInfo.InvariantCulture, out double range))
             {
                 o.LimitSeconds = range;
+            }
+            if (a.TryGetValue("clips", out var clipsArg))
+            {
+                foreach (var part in clipsArg.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var ab = part.Split('-');
+                    if (ab.Length != 2) continue;
+                    if (double.TryParse(ab[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double cs) &&
+                        double.TryParse(ab[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ce))
+                        o.Clips.Add(new ClipSegment { Start = cs, End = ce });
+                }
             }
             if (a.TryGetValue("name", out var nm)) o.OutputPath = Path.Combine(outDir, nm);
             if (string.IsNullOrEmpty(o.OutputPath)) o.OutputPath = FfmpegService.BuildOutputPath(o);
