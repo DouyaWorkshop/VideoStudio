@@ -160,7 +160,7 @@
         <option value="6">杜比 5.1 · E-AC-3 640k（B站杜比音效）</option>
       </select>
     </div>
-    <div class="row"><label>音量</label><input type="range" id="vol" min="0" max="100" value="50"><span class="val" id="volV">0dB</span></div>
+    <div class="row"><label>音量</label><input type="range" id="vol" min="0" max="100" value="50"><span class="val" id="volV">原声</span></div>
     <div class="row">
       <label>音效预设</label>
       <select id="audioPreset">
@@ -227,7 +227,7 @@ const bindRange = (id, fmt) => {
 bindRange("blurStrength");
 bindRange("blurAngle", v => v + "°");
 bindRange("sharp");
-bindRange("vol", v => Math.round((v - 50) / 4 * 10) / 10 + "dB");
+bindRange("vol", v => { const d = Math.round(v) - 50; return d === 0 ? "原声" : (d > 0 ? "＋" + d : "－" + Math.abs(d)); });
 bindRange("speed", v => v + "%");
 
 $("bitrateMode").addEventListener("change", e => $("bitrateRow").classList.toggle("hidden", e.target.value !== "1"));
@@ -267,6 +267,7 @@ async function api(path, opt){
 $("pickBtn").onclick = () => $("fileInput").click();
 $("fileInput").onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
+  if (f.size > 4 * 1024 * 1024 * 1024){ $("fileName").textContent = "文件太大（超过 4GB）"; log("上传失败: 文件超过 4GB 上限"); return; }
   $("fileName").textContent = f.name + "（上传中…）";
   $("startBtn").disabled = true;
   const r = await fetch("/api/upload?name=" + encodeURIComponent(f.name), { method:"POST", body:f });
@@ -365,7 +366,10 @@ function poll(){
   }, 600);
 }
 
-$("openBtn").onclick = () => api("/api/open?path=" + encodeURIComponent(state.outPath), { method:"POST" });
+$("openBtn").onclick = async () => {
+  const j = await api("/api/open?path=" + encodeURIComponent(state.outPath), { method:"POST" });
+  if (!j.ok) log("打开文件夹失败: " + (j.error || "未知"));
+};
 </script>
 </body>
 </html>
