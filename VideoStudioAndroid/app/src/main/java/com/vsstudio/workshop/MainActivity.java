@@ -16,6 +16,7 @@ import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.content.SharedPreferences;
@@ -148,6 +149,9 @@ public class MainActivity extends Activity {
     private SeekBar speedSeek;
     private TextView speedVal;
     private Switch reverseSwitch;
+    // 多段剪辑：每段 {start秒, end秒, 保留1/不要0}，按列表顺序拼接
+    private final List<double[]> clipSegs = new ArrayList<>();
+    private TextView clipSummary;
 
     // 模糊 / 锐化
     private Spinner blurModeSpinner;
@@ -197,6 +201,7 @@ public class MainActivity extends Activity {
     private final StringBuilder logBuf = new StringBuilder();
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean working = false;
+    private volatile long lastStatUiMs = 0;
     // 启动时恢复上次参数会触发下拉框监听，这时别弹「自定义片段/自定义帧率」对话框
     private boolean loadingPrefs = false;
 
@@ -214,8 +219,8 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
         setTheme(R.style.Theme_Workshop);
+        super.onCreate(savedInstanceState);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(C_BG);
@@ -236,6 +241,7 @@ public class MainActivity extends Activity {
         bp.rightMargin = dp(12);
         bar.setLayoutParams(bp);
         bar.setBackgroundColor(C_ACCENT);
+        accentBars.add(bar);
         LinearLayout headText = new LinearLayout(this);
         headText.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(this);
@@ -339,6 +345,18 @@ public class MainActivity extends Activity {
         // ---- 卡片：画面剪辑 ----
         LinearLayout card3 = card();
         card3.addView(cardTitle("画面剪辑"));
+        Button clipBtn = makeButton("剪辑片段 · 切开 / 删段 / 调顺序", false);
+        clipBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) { openClipDialog(); }
+        });
+        card3.addView(clipBtn);
+        clipSummary = new TextView(this);
+        clipSummary.setText("未剪辑 · 使用完整视频");
+        clipSummary.setTextColor(C_SUB);
+        clipSummary.setTextSize(12);
+        clipSummary.setPadding(0, dp(6), 0, dp(8));
+        card3.addView(clipSummary);
         card3.addView(label("旋转"));
         rotateSpinner = makeSpinner(new String[]{"不旋转", "顺时针 90°", "180°", "270°"});
         card3.addView(rotateSpinner);
@@ -696,7 +714,7 @@ public class MainActivity extends Activity {
         LinearLayout cardAbout = card();
         cardAbout.addView(cardTitle("关于"));
         TextView about = new TextView(this);
-        about.setText("超清视频工坊 v2.08 · 本地处理，视频不上传\n动态模糊 · 8K 超清重制 · 最高 360 帧/自定义帧率 · HDR 高动态\n黑白影调 6 档 · 字幕 · 水印 · 杜比 5.1\n成片保存在 Movies/VideoStudioAndroid");
+        about.setText("超清视频工坊 v2.29 · 本地处理，视频不上传\n动态模糊 · 8K 超清重制 · 最高 360 帧/自定义帧率 · HDR 高动态\n黑白影调 6 档 · 剪辑片段（缩略图时间线/实时预览/分割/反转/调顺序） · 字幕 · 水印 · 杜比 5.1\n成片保存在相册 Movies / Pictures / Music 下的 VideoStudioAndroid 文件夹");
         about.setTextColor(C_SUB);
         about.setTextSize(13);
         about.setLineSpacing(dp(2), 1f);
@@ -721,19 +739,26 @@ public class MainActivity extends Activity {
         settingsPanel.addView(cardAbout);
     }
 
-    private void clearTempFiles() {
+    private void clearTempFiles() { clearTempFiles(false); }
+
+    private void clearTempFiles(boolean silent) {
+        if (working) {
+            if (!silent) statusLabel.setText("正在处理中，等处理完再清理临时文件");
+            return;
+        }
         File dir = getFilesDir();
         File[] files = dir.listFiles();
         int n = 0;
         if (files != null) {
             for (File f : files) {
                 String name = f.getName();
-                if (name.startsWith("in_") || name.startsWith("out_") || name.startsWith("wm_") || name.equals("last_error.txt")) {
+                if (name.startsWith("in_") || name.startsWith("out_") || name.startsWith("wm_")
+                        || name.startsWith("clip_") || name.equals("last_error.txt")) {
                     if (f.delete()) n++;
                 }
             }
         }
-        statusLabel.setText("已清理 " + n + " 个临时文件");
+        if (!silent) statusLabel.setText("已清理 " + n + " 个临时文件");
     }
 
     // 把画面/音频所有效果滑块、开关、下拉回到默认中性档
@@ -743,6 +768,8 @@ public class MainActivity extends Activity {
         cropSeek.setProgress(100);
         speedSeek.setProgress(100);
         reverseSwitch.setChecked(false);
+        clipSegs.clear();
+        if (clipSummary != null) clipSummary.setText("未剪辑 · 使用完整视频");
         blurModeSpinner.setSelection(0);
         blurSeek.setProgress(60);
         angleSeek.setProgress(0);
@@ -772,11 +799,24 @@ public class MainActivity extends Activity {
 
     private void loadPrefs() {
         loadingPrefs = true;
-        rememberSwitch.setChecked(sp.getBoolean("remember", true));
+        boolean remember = sp.getBoolean("remember", true);
+        rememberSwitch.setChecked(remember);
         cleanExitSwitch.setChecked(sp.getBoolean("cleanTempExit", true));
         if (beepSwitch != null) beepSwitch.setChecked(sp.getBoolean("beep", true));
         accentIdx = pi("accentIdx", 0);
         if (accentIdx >= 0 && accentIdx < ACCENT_CHOICES.length) C_ACCENT = ACCENT_CHOICES[accentIdx];
+        threadIdx = Math.max(0, Math.min(THREAD_CHOICES.length - 1, pi("threadIdx", 0)));
+        if (threadSpinner != null) threadSpinner.setSelection(threadIdx);
+        // 没勾「记住上次参数」时，效果/片段/帧率这些处理参数不要恢复，只保留外观和偏好
+        if (!remember) {
+            loadingPrefs = false;
+            refreshAccent();
+            return;
+        }
+        customFps = sp.getFloat("customFps", 60f);
+        if (customFps < 1 || customFps > MAX_FPS) customFps = 60;
+        customStart = sp.getFloat("customStart", 0f);
+        customEnd = sp.getFloat("customEnd", 0f);
         formatSpinner.setSelection(pi("formatIdx", 0));
         codecSpinner.setSelection(pi("codecIdx", 0));
         qualitySpinner.setSelection(pi("qualityIdx", 1));
@@ -813,6 +853,7 @@ public class MainActivity extends Activity {
         wmScaleVal.setText(wmScaleSeek.getProgress() + "%");
         wmOpacityVal.setText(wmOpacitySeek.getProgress() + "%");
         loadingPrefs = false;
+        refreshAccent();
     }
 
     private void savePrefs() {
@@ -855,6 +896,10 @@ public class MainActivity extends Activity {
         e.putInt("wmPos", wmPosSpinner.getSelectedItemPosition());
         e.putInt("wmScale", wmScaleSeek.getProgress());
         e.putInt("wmOpacity", wmOpacitySeek.getProgress());
+        e.putInt("threadIdx", threadIdx);
+        e.putFloat("customFps", (float) customFps);
+        e.putFloat("customStart", (float) customStart);
+        e.putFloat("customEnd", (float) customEnd);
         e.apply();
     }
 
@@ -867,9 +912,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (cleanExitSwitch != null && cleanExitSwitch.isChecked()) {
-            try { clearTempFiles(); } catch (Exception ignored) { }
+        // 处理中先不删输入/水印等临时文件，避免把正在跑的 ffmpeg 文件删掉
+        if (!working && cleanExitSwitch != null && cleanExitSwitch.isChecked()) {
+            try { clearTempFiles(true); } catch (Exception ignored) { }
         }
+        try { stopCustomPreview(); } catch (Exception ignored) { }
     }
 
     // ---------- 界面构建工具 ----------
@@ -963,6 +1010,7 @@ public class MainActivity extends Activity {
             s.setProgressTintList(ColorStateList.valueOf(C_ACCENT));
         }
         if (statusLabel != null) statusLabel.setTextColor(C_ACCENT);
+        if (progressBar != null) progressBar.setProgressTintList(ColorStateList.valueOf(C_ACCENT));
         if (root != null) refreshAccentButtons(root);
     }
 
@@ -1076,7 +1124,11 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             return checkSelfPermission(Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED;
         }
-        return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        boolean read = checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            return read && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        }
+        return read;
     }
 
     private String[] neededPermissions() {
@@ -1085,6 +1137,9 @@ public class MainActivity extends Activity {
             list.add(Manifest.permission.READ_MEDIA_VIDEO);
         } else {
             list.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                list.add(Manifest.permission.WRITE_EXTERNAL_STORAGE);
+            }
         }
         return list.toArray(new String[0]);
     }
@@ -1109,13 +1164,15 @@ public class MainActivity extends Activity {
         et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         et.setHint("例如 240（最低 1，最高 360）");
         et.setText(String.valueOf((int) Math.round(customFps)));
-        new AlertDialog.Builder(this)
+        final boolean[] confirmed = {false};
+        final AlertDialog fpsDlg = new AlertDialog.Builder(this)
                 .setTitle("自定义输出帧率")
                 .setMessage("想要多少帧就填多少帧（1～360）。填得越高，处理越慢。")
                 .setView(et)
                 .setPositiveButton("确定", new android.content.DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(android.content.DialogInterface d, int w) {
+                        confirmed[0] = true;
                         double v;
                         try { v = Double.parseDouble(et.getText().toString().trim()); }
                         catch (Throwable t) { v = 60; }
@@ -1130,7 +1187,12 @@ public class MainActivity extends Activity {
                     }
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+        // 按返回键/点外面关闭也算取消，不能让下拉框停在没确认的「自定义帧率」上
+        fpsDlg.setOnDismissListener(d -> {
+            if (!confirmed[0] && fpsSpinner.getSelectedItemPosition() == 9) fpsSpinner.setSelection(0);
+        });
+        fpsDlg.show();
     }
 
     @Override
@@ -1162,45 +1224,95 @@ public class MainActivity extends Activity {
     }
 
     private void copyToCache() {
-        try {
-            String ts = new SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(new Date());
-            inputFile = new File(getFilesDir(), "in_" + ts + ".mp4");
-            ContentResolver cr = getContentResolver();
-            InputStream is = cr.openInputStream(inputUri);
-            OutputStream os = new FileOutputStream(inputFile);
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-            is.close();
-            os.close();
-
-            sizeBytes = inputFile.length();
-            probeVideo();
-
-            String sizeText = sizeBytes >= 1024 * 1024
-                    ? String.format(Locale.US, "%.2f MB", sizeBytes / 1024.0 / 1024.0)
-                    : String.format(Locale.US, "%.0f KB", sizeBytes / 1024.0);
-            String fpsText = String.format(Locale.US, "%.0f fps", srcFps);
-            String dur = totalDurationSec > 1
-                    ? String.format(Locale.US, " · %.1f 秒", totalDurationSec) : "";
-            infoLabel.setText("已选：" + inputFile.getName() + "\n"
-                    + srcW + "×" + srcH + " · " + fpsText + dur + " · " + codecText
-                    + " · " + (hasAudio ? "含音频" : "无音频") + " · " + sizeText);
-            Bitmap bmp = frameAt(0);
-            if (bmp != null) {
-                thumbView.setVisibility(View.VISIBLE);
-                thumbView.setImageBitmap(bmp);
+        final Uri uri = inputUri;
+        clipSegs.clear();
+        if (clipSummary != null) clipSummary.setText("未剪辑 · 使用完整视频");
+        inputFile = null;
+        runBtn.setEnabled(false);
+        infoLabel.setText("正在读取视频，请稍等…");
+        statusLabel.setText("正在读取视频…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                File outFile = null;
+                try {
+                    String ts = new SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(new Date());
+                    outFile = new File(getFilesDir(), "in_" + ts + ".mp4");
+                    ContentResolver cr = getContentResolver();
+                    InputStream is = cr.openInputStream(uri);
+                    OutputStream os = new FileOutputStream(outFile);
+                    try {
+                        byte[] buf = new byte[64 * 1024];
+                        int n;
+                        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+                    } finally {
+                        try { is.close(); } catch (Throwable ignored) { }
+                        try { os.close(); } catch (Throwable ignored) { }
+                    }
+                    final File copied = outFile;
+                    final long size = copied.length();
+                    srcW = 0; srcH = 0; totalDurationSec = 0; hasAudio = false; srcFps = 30;
+                    probeVideo(copied);
+                    final int fw = srcW, fh = srcH;
+                    final double fdur = totalDurationSec;
+                    final boolean faudio = hasAudio;
+                    final double ffps = srcFps;
+                    final String fcodec = codecText;
+                    Bitmap bmp = frameAtFile(copied, 0);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (isFinishing() || isDestroyed()) {
+                                deleteQuiet(copied);
+                                return;
+                            }
+                            if (fw <= 0 || fh <= 0 || fdur <= 0.01) {
+                                infoLabel.setText("这个视频读不出画面信息（可能格式不支持或文件损坏），换一个视频再试。");
+                                statusLabel.setText("视频读取失败");
+                                runBtn.setEnabled(false);
+                                deleteQuiet(copied);
+                                return;
+                            }
+                            inputFile = copied;
+                            sizeBytes = size;
+                            String sizeText = sizeBytes >= 1024 * 1024
+                                    ? String.format(Locale.US, "%.2f MB", sizeBytes / 1024.0 / 1024.0)
+                                    : String.format(Locale.US, "%.0f KB", sizeBytes / 1024.0);
+                            String fpsText = String.format(Locale.US, "%.0f fps", ffps);
+                            String dur = fdur > 1
+                                    ? String.format(Locale.US, " · %.1f 秒", fdur) : "";
+                            infoLabel.setText("已选：" + copied.getName() + "\n"
+                                    + fw + "×" + fh + " · " + fpsText + dur + " · " + fcodec
+                                    + " · " + (faudio ? "含音频" : "无音频") + " · " + sizeText);
+                            if (bmp != null) {
+                                thumbView.setVisibility(View.VISIBLE);
+                                thumbView.setImageBitmap(bmp);
+                            }
+                            statusLabel.setText("视频已就绪");
+                            runBtn.setEnabled(true);
+                        }
+                    });
+                } catch (final Throwable t) {
+                    deleteQuiet(outFile);
+                    main.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!isFinishing() && !isDestroyed()) {
+                                infoLabel.setText("读取失败：" + t.getMessage());
+                                statusLabel.setText("读取失败");
+                                runBtn.setEnabled(false);
+                            }
+                        }
+                    });
+                }
             }
-            runBtn.setEnabled(true);
-        } catch (Throwable t) {
-            infoLabel.setText("读取失败：" + t.getMessage());
-        }
+        }).start();
     }
 
-    private void probeVideo() {
+    private void probeVideo(File file) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
-            retriever.setDataSource(this, inputUri);
+            retriever.setDataSource(file.getAbsolutePath());
             String w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
             String h = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
             String dur = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
@@ -1224,10 +1336,26 @@ public class MainActivity extends Activity {
 
     // 在指定秒数抽一帧（MediaMetadataRetriever，不走 ffmpeg）
     private Bitmap frameAt(double secSec) {
+        File f = inputFile;
+        if (f != null && f.exists()) return frameAtFile(f, secSec);
         if (inputUri == null) return null;
         MediaMetadataRetriever r = new MediaMetadataRetriever();
         try {
             r.setDataSource(this, inputUri);
+            long us = (long) (Math.max(0, secSec) * 1_000_000);
+            return r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            try { r.release(); } catch (Throwable ignore) { }
+        }
+    }
+
+    private Bitmap frameAtFile(File f, double secSec) {
+        if (f == null || !f.exists()) return null;
+        MediaMetadataRetriever r = new MediaMetadataRetriever();
+        try {
+            r.setDataSource(f.getAbsolutePath());
             long us = (long) (Math.max(0, secSec) * 1_000_000);
             return r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
         } catch (Throwable t) {
@@ -1249,14 +1377,460 @@ public class MainActivity extends Activity {
 
     // ---------- 处理 ----------
 
+    private static void deleteQuiet(File f) {
+        if (f != null) { try { f.delete(); } catch (Throwable ignore) { } }
+    }
+
+    private void appendLog(String msg) {
+        synchronized (logBuf) {
+            logBuf.append(msg).append('\n');
+            if (logBuf.length() > 2_000_000) logBuf.delete(0, logBuf.length() - 1_500_000);
+        }
+    }
+
+    private List<double[]> keptClipList() {
+        List<double[]> res = new ArrayList<>();
+        double dur = totalDurationSec;
+        if (clipSegs.isEmpty() || dur <= 0) return res;
+        for (double[] g : clipSegs) {
+            if (g[2] < 0.5) continue;
+            double s = Math.max(0, g[0]);
+            double e = Math.min(dur, g[1]);
+            if (e - s > 0.04) res.add(new double[]{s, e});
+        }
+        if (res.size() == 1 && res.get(0)[0] <= 0.05 && res.get(0)[1] >= dur - 0.05) res.clear();
+        return res;
+    }
+
+    private String clock(double sec) {
+        if (sec < 0) sec = 0;
+        int total = (int) Math.round(sec);
+        return String.format(Locale.US, "%02d:%02d", total / 60, total % 60);
+    }
+
+    private void openClipDialog() {
+        if (inputFile == null || totalDurationSec <= 0.01) {
+            new AlertDialog.Builder(this).setTitle("还没选视频")
+                    .setMessage("先选一个视频，再打开剪辑片段。")
+                    .setPositiveButton("知道了", null).show();
+            return;
+        }
+        final double dur = totalDurationSec;
+        final List<double[]> segs = new ArrayList<>();
+        if (clipSegs.isEmpty()) {
+            segs.add(new double[]{0, dur, 1});
+        } else {
+            for (double[] g : clipSegs) {
+                double s = Math.max(0, Math.min(dur, g[0]));
+                double e = Math.max(0, Math.min(dur, g[1]));
+                if (e - s > 0.04) segs.add(new double[]{s, e, g[2] > 0.5 ? 1 : 0});
+            }
+            if (segs.isEmpty()) segs.add(new double[]{0, dur, 1});
+        }
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(18), dp(12), dp(18), dp(8));
+
+        // 实时画面预览：拖时间滑条时显示这一时刻的源视频画面
+        final ImageView preview = new ImageView(this);
+        preview.setBackgroundColor(Color.BLACK);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(170));
+        prevLp.bottomMargin = dp(8);
+        preview.setLayoutParams(prevLp);
+        panel.addView(preview);
+
+        final TextView posLabel = new TextView(this);
+        posLabel.setTextColor(C_TEXT);
+        posLabel.setTextSize(15);
+        posLabel.setTypeface(posLabel.getTypeface(), android.graphics.Typeface.BOLD);
+        panel.addView(posLabel);
+
+        final SeekBar posBar = new SeekBar(this);
+        posBar.setMax(1000);
+        posBar.setProgress(0);
+        posBar.setProgressTintList(ColorStateList.valueOf(C_ACCENT));
+        posBar.setThumbTintList(ColorStateList.valueOf(C_ACCENT));
+        panel.addView(posBar);
+
+        LinearLayout toolRow = new LinearLayout(this);
+        toolRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button splitBtn = makeButton("在这里分割", true);
+        splitBtn.setTextSize(12);
+        splitBtn.setPadding(dp(6), dp(8), dp(6), dp(8));
+        splitBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f));
+        toolRow.addView(splitBtn);
+        Button reverseBtn = makeButton("反转", false);
+        reverseBtn.setTextSize(12);
+        reverseBtn.setPadding(dp(6), dp(8), dp(6), dp(8));
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.75f);
+        vlp.leftMargin = dp(6);
+        reverseBtn.setLayoutParams(vlp);
+        toolRow.addView(reverseBtn);
+        Button resetBtn = makeButton("重置", false);
+        resetBtn.setTextSize(12);
+        resetBtn.setPadding(dp(6), dp(8), dp(6), dp(8));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.75f);
+        rlp.leftMargin = dp(6);
+        resetBtn.setLayoutParams(rlp);
+        toolRow.addView(resetBtn);
+        panel.addView(toolRow);
+
+        final TextView hintLabel = new TextView(this);
+        hintLabel.setTextColor(C_SUB);
+        hintLabel.setTextSize(12);
+        hintLabel.setPadding(0, dp(6), 0, dp(6));
+        panel.addView(hintLabel);
+
+        final LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        panel.addView(listBox);
+
+        final TextView resultLabel = new TextView(this);
+        resultLabel.setTextColor(C_ACCENT);
+        resultLabel.setTextSize(13);
+        resultLabel.setPadding(0, dp(8), 0, dp(4));
+        panel.addView(resultLabel);
+
+        LinearLayout bottomRow = new LinearLayout(this);
+        bottomRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button cancelBtn = makeButton("取消", false);
+        cancelBtn.setTextSize(14);
+        cancelBtn.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        bottomRow.addView(cancelBtn);
+        final Button okBtn = makeButton("完成", true);
+        okBtn.setTextSize(14);
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        olp.leftMargin = dp(8);
+        okBtn.setLayoutParams(olp);
+        bottomRow.addView(okBtn);
+        panel.addView(bottomRow);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(panel);
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("剪辑片段 · 分割 / 删除 / 调顺序 / 反转")
+                .setView(sv)
+                .create();
+
+        final Runnable[] refreshRef = new Runnable[1];
+        refreshRef[0] = new Runnable() {
+            @Override
+            public void run() {
+                listBox.removeAllViews();
+                int keepCount = 0;
+                double kept = 0;
+                for (int i = 0; i < segs.size(); i++) {
+                    final int idx = i;
+                    final double[] g = segs.get(i);
+                    boolean keep = g[2] > 0.5;
+                    if (keep) { keepCount++; kept += Math.max(0, g[1] - g[0]); }
+
+                    LinearLayout row = new LinearLayout(MainActivity.this);
+                    row.setOrientation(LinearLayout.HORIZONTAL);
+                    row.setPadding(0, dp(3), 0, dp(3));
+
+                    TextView tv = new TextView(MainActivity.this);
+                    tv.setText((i + 1) + ". " + clock(g[0]) + " – " + clock(g[1]));
+                    tv.setTextColor(keep ? C_TEXT : C_SUB);
+                    tv.setTextSize(14);
+                    tv.setTypeface(tv.getTypeface(), android.graphics.Typeface.BOLD);
+                    tv.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                    row.addView(tv);
+
+                    Button keepBtn = makeButton(keep ? "保留 ✓" : "不要 ✗", keep);
+                    keepBtn.setTextSize(12);
+                    keepBtn.setPadding(dp(6), dp(6), dp(6), dp(6));
+                    keepBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(78), LinearLayout.LayoutParams.WRAP_CONTENT));
+                    keepBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            segs.get(idx)[2] = segs.get(idx)[2] > 0.5 ? 0 : 1;
+                            refreshRef[0].run();
+                        }
+                    });
+                    row.addView(keepBtn);
+
+                    Button upBtn = makeButton("↑", false);
+                    upBtn.setTextSize(12);
+                    upBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
+                    LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT);
+                    ulp.leftMargin = dp(4);
+                    upBtn.setLayoutParams(ulp);
+                    upBtn.setEnabled(idx > 0);
+                    upBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (idx <= 0) return;
+                            double[] tmp = segs.get(idx - 1);
+                            segs.set(idx - 1, segs.get(idx));
+                            segs.set(idx, tmp);
+                            refreshRef[0].run();
+                        }
+                    });
+                    row.addView(upBtn);
+
+                    Button downBtn = makeButton("↓", false);
+                    downBtn.setTextSize(12);
+                    downBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(40), LinearLayout.LayoutParams.WRAP_CONTENT);
+                    dlp.leftMargin = dp(4);
+                    downBtn.setLayoutParams(dlp);
+                    downBtn.setEnabled(idx < segs.size() - 1);
+                    downBtn.setOnClickListener(new View.OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (idx >= segs.size() - 1) return;
+                            double[] tmp = segs.get(idx + 1);
+                            segs.set(idx + 1, segs.get(idx));
+                            segs.set(idx, tmp);
+                            refreshRef[0].run();
+                        }
+                    });
+                    row.addView(downBtn);
+                    listBox.addView(row);
+                }
+                resultLabel.setTextColor(keepCount > 0 ? C_ACCENT : Color.parseColor("#F87171"));
+                resultLabel.setText(keepCount > 0
+                        ? "保留 " + keepCount + " 段，共 " + clock(kept) + "（原片 " + clock(dur) + "）"
+                        : "一段都没保留：至少留一段再点「完成」。");
+                okBtn.setEnabled(keepCount > 0);
+            }
+        };
+
+        final Handler seekHandler = new Handler(Looper.getMainLooper());
+        final Runnable[] seekTask = new Runnable[1];
+        final int[] frameSeq = {0};
+        // 抽帧放后台，避免大视频拖动滑条时卡主线程
+        final int firstSeq = ++frameSeq[0];
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap b = frameAt(0);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (frameSeq[0] == firstSeq && b != null) preview.setImageBitmap(b);
+                    }
+                });
+            }
+        }).start();
+        posBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                final double t = progress / 1000.0 * dur;
+                posLabel.setText("分割位置：" + clock(t) + " / " + clock(dur));
+                if (seekTask[0] != null) seekHandler.removeCallbacks(seekTask[0]);
+                seekTask[0] = new Runnable() {
+                    @Override
+                    public void run() {
+                        final int mySeq = ++frameSeq[0];
+                        final double at = t;
+                        new Thread(new Runnable() {
+                            @Override
+                            public void run() {
+                                Bitmap b = frameAt(at);
+                                main.post(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (frameSeq[0] == mySeq && dlg.isShowing() && b != null) preview.setImageBitmap(b);
+                                    }
+                                });
+                            }
+                        }).start();
+                    }
+                };
+                seekHandler.postDelayed(seekTask[0], 120);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) { }
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { }
+        });
+        posLabel.setText("分割位置：" + clock(0) + " / " + clock(dur));
+
+        splitBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                double t = posBar.getProgress() / 1000.0 * dur;
+                for (int i = 0; i < segs.size(); i++) {
+                    double[] g = segs.get(i);
+                    if (t > g[0] + 0.25 && t < g[1] - 0.25) {
+                        double[] a = new double[]{g[0], t, g[2]};
+                        double[] b = new double[]{t, g[1], g[2]};
+                        segs.set(i, a);
+                        segs.add(i + 1, b);
+                        hintLabel.setTextColor(C_SUB);
+                        hintLabel.setText("已切成两段。点片段右边的「保留 / 不要」选择，↑↓ 调顺序。");
+                        refreshRef[0].run();
+                        return;
+                    }
+                }
+                hintLabel.setTextColor(Color.parseColor("#F87171"));
+                hintLabel.setText("这个位置切不开：把滑条拖到某一段中间，别贴着片段的开头或结尾。");
+            }
+        });
+        reverseBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                boolean anyOff = false;
+                for (double[] g : segs) if (g[2] <= 0.5) anyOff = true;
+                if (!anyOff) {
+                    hintLabel.setTextColor(Color.parseColor("#FBBF24"));
+                    hintLabel.setText("现在整段都是保留的，全部反转就没有片段了；先分割出几段再反转。");
+                    return;
+                }
+                for (double[] g : segs) g[2] = g[2] > 0.5 ? 0 : 1;
+                hintLabel.setTextColor(C_SUB);
+                hintLabel.setText("已反转：原来「保留」的变「不要」，原来「不要」的变「保留」。");
+                refreshRef[0].run();
+            }
+        });
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                segs.clear();
+                segs.add(new double[]{0, dur, 1});
+                hintLabel.setTextColor(C_SUB);
+                hintLabel.setText("已重置为完整视频。");
+                refreshRef[0].run();
+            }
+        });
+        cancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (seekTask[0] != null) seekHandler.removeCallbacks(seekTask[0]);
+                dlg.dismiss();
+            }
+        });
+        okBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                List<double[]> kept = new ArrayList<>();
+                for (double[] g : segs) if (g[2] > 0.5) kept.add(g);
+                if (kept.isEmpty()) return;
+                clipSegs.clear();
+                if (kept.size() == 1 && kept.get(0)[0] <= 0.05 && kept.get(0)[1] >= dur - 0.05) {
+                    clipSegs.clear();
+                } else {
+                    for (double[] g : kept) clipSegs.add(new double[]{g[0], g[1], 1});
+                }
+                updateClipSummary();
+                dlg.dismiss();
+            }
+        });
+
+        hintLabel.setText("拖动滑条看画面 →「在这里分割」切成两段；片段右边切换「保留 / 不要」，↑↓ 调顺序，「反转」一键对调。");
+        dlg.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface dialog) {
+                if (seekTask[0] != null) seekHandler.removeCallbacks(seekTask[0]);
+                frameSeq[0]++;
+            }
+        });
+        refreshRef[0].run();
+        dlg.show();
+    }
+
+    private void updateClipSummary() {
+        if (clipSummary == null) return;
+        List<double[]> kept = keptClipList();
+        if (kept.isEmpty()) {
+            clipSummary.setText("未剪辑 · 使用完整视频");
+            clipSummary.setTextColor(C_SUB);
+            return;
+        }
+        double tot = 0;
+        for (double[] g : kept) tot += Math.max(0, g[1] - g[0]);
+        clipSummary.setText("已剪辑：保留 " + kept.size() + " 段 · 共 " + clock(tot));
+        clipSummary.setTextColor(C_ACCENT);
+    }
+
+    // 先把保留的片段剪出来拼成一个临时 MP4，再走原来的处理流程
+    private void startClipAndProcess(final List<double[]> kept) {
+        double tot = 0;
+        StringBuilder parts = new StringBuilder();
+        StringBuilder labels = new StringBuilder();
+        for (int i = 0; i < kept.size(); i++) {
+            double s = kept.get(i)[0];
+            double e = kept.get(i)[1];
+            tot += Math.max(0, e - s);
+            parts.append("[0:v]trim=start=").append(fmt(s)).append(":end=").append(fmt(e))
+                    .append(",setpts=PTS-STARTPTS[v").append(i).append("];");
+            labels.append("[v").append(i).append("]");
+            if (hasAudio) {
+                parts.append("[0:a]atrim=start=").append(fmt(s)).append(":end=").append(fmt(e))
+                        .append(",asetpts=PTS-STARTPTS[a").append(i).append("];");
+                labels.append("[a").append(i).append("]");
+            }
+        }
+        String fc = parts.toString() + labels
+                + "concat=n=" + kept.size() + ":v=1:a=" + (hasAudio ? "1[vout][aout]" : "0[vout]");
+        final File temp = new File(getFilesDir(), "clip_" + System.currentTimeMillis() + ".mp4");
+        List<String> cmd = new ArrayList<>();
+        cmd.add("-y");
+        cmd.add("-i"); cmd.add(inputFile.getAbsolutePath());
+        cmd.add("-filter_complex"); cmd.add(fc);
+        cmd.add("-map"); cmd.add("[vout]");
+        if (hasAudio) { cmd.add("-map"); cmd.add("[aout]"); }
+        cmd.add("-c:v"); cmd.add("libx264");
+        cmd.add("-preset"); cmd.add("ultrafast");
+        cmd.add("-crf"); cmd.add("20");
+        cmd.add("-pix_fmt"); cmd.add("yuv420p");
+        if (hasAudio) { cmd.add("-c:a"); cmd.add("aac"); cmd.add("-b:a"); cmd.add("192k"); }
+        cmd.add("-movflags"); cmd.add("+faststart");
+        cmd.add(temp.getAbsolutePath());
+        statusLabel.setText("剪辑片段中…");
+        final double total = tot;
+        FFmpegKit.executeWithArgumentsAsync(cmd.toArray(new String[0]), new FFmpegSessionCompleteCallback() {
+            @Override
+            public void apply(FFmpegSession session) {
+                final ReturnCode rc = session.getReturnCode();
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (rc != null && rc.isValueSuccess() && temp.exists() && temp.length() > 1024) {
+                            statusLabel.setText("处理中…");
+                            runProcessCore(temp, total, temp);
+                        } else {
+                            if (temp.exists()) temp.delete();
+                            working = false;
+                            runBtn.setEnabled(true);
+                            statusLabel.setText("剪辑拼接失败，看报错日志。");
+                            new AlertDialog.Builder(MainActivity.this).setTitle("剪辑拼接失败")
+                                    .setMessage("片段拼接没成功，可以先检查视频是否正常，或者重置后重试。")
+                                    .setPositiveButton("知道了", null).show();
+                        }
+                    }
+                });
+            }
+        }, new LogCallback() {
+            @Override
+            public void apply(com.arthenica.ffmpegkit.Log log) {
+                if (log != null && log.getMessage() != null) appendLog(log.getMessage());
+            }
+        }, new StatisticsCallback() {
+            @Override public void apply(Statistics st) { }
+        });
+    }
+
     private void runProcess() {
         if (working || inputFile == null) return;
         working = true;
         runBtn.setEnabled(false);
         progressBar.setProgress(0);
         logBuf.setLength(0);
+        lastStatUiMs = 0;
         statusLabel.setText("处理中…");
+        List<double[]> kept = keptClipList();
+        if (!kept.isEmpty()) {
+            startClipAndProcess(kept);
+            return;
+        }
+        runProcessCore(inputFile, totalDurationSec, null);
+    }
 
+    private void runProcessCore(final File srcFile, final double srcDur, final File tempToDelete) {
         // 收集参数
         int resIdx = resSpinner.getSelectedItemPosition();
         int formatIdx = formatSpinner.getSelectedItemPosition();
@@ -1301,6 +1875,29 @@ public class MainActivity extends Activity {
             statusLabel.setText(msg);
             new AlertDialog.Builder(this).setTitle("格式装不下").setMessage(msg)
                     .setPositiveButton("知道了", null).show();
+            deleteQuiet(tempToDelete);
+            return;
+        }
+        // 无损 FLAC（96k/192k）装不进 WebM / AVI / MP3，和杜比 5.1 一样明确报错，不静默换成 Opus/MP3
+        if ((audioMode == 2 || audioMode == 3) && (formatIdx == 3 || formatIdx == 5 || formatIdx == 6)) {
+            working = false;
+            runBtn.setEnabled(true);
+            String msg = "无损 FLAC 音轨只能装进 MP4 / MKV / MOV，当前输出格式装不下，换一个格式或改回 AAC 再处理。";
+            statusLabel.setText(msg);
+            new AlertDialog.Builder(this).setTitle("格式装不下").setMessage(msg)
+                    .setPositiveButton("知道了", null).show();
+            deleteQuiet(tempToDelete);
+            return;
+        }
+        // GIF 本来就没有声音，选了音频处理就明确提示，别悄悄忽略
+        if (formatIdx == 4 && (audioMode > 0 || presetId > 0 || Math.abs(volPct - 50) > 0)) {
+            working = false;
+            runBtn.setEnabled(true);
+            String msg = "GIF 动图没有声音，音频模式/音效/音量用不上。把音频改回「原声/关闭」再导出 GIF。";
+            statusLabel.setText("GIF 不支持音频");
+            new AlertDialog.Builder(this).setTitle("GIF 没有声音").setMessage(msg)
+                    .setPositiveButton("知道了", null).show();
+            deleteQuiet(tempToDelete);
             return;
         }
         // 水印要叠画面，GIF / MP3 拼不了，明确提示不偷偷忽略
@@ -1311,6 +1908,7 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("水印加不上")
                     .setMessage("当前输出格式（GIF / MP3）加不了水印。换一个视频格式，或者点「去掉水印」再处理。")
                     .setPositiveButton("知道了", null).show();
+            deleteQuiet(tempToDelete);
             return;
         }
         boolean hasSub = subText.length() > 0;
@@ -1323,6 +1921,7 @@ public class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("字幕加不上")
                         .setMessage("MP3 只有声音，字幕加不进去。清空字幕文字，或者换一个视频格式再处理。")
                         .setPositiveButton("知道了", null).show();
+                deleteQuiet(tempToDelete);
                 return;
             }
             subFontPath = pickFontFile();
@@ -1333,27 +1932,60 @@ public class MainActivity extends Activity {
                 new AlertDialog.Builder(this).setTitle("找不到字体")
                         .setMessage("手机里没找到可用的中文字体，字幕加不上去。可以先清空字幕文字再处理。")
                         .setPositiveButton("知道了", null).show();
+                deleteQuiet(tempToDelete);
                 return;
             }
         }
 
+        // 源视频没有音轨时，音频模式/音效/音量/MP3 不能悄悄跳过，直接说明原因
+        if (!hasAudio && formatIdx != 4
+                && (formatIdx == 5 || audioMode > 0 || presetId > 0 || Math.abs(volPct - 50) > 0)) {
+            working = false;
+            runBtn.setEnabled(true);
+            String msg = "这个视频没有声音，音频超分、音效预设、音量和 MP3 输出都做不了。把音频模式和音效改回「关闭 / 无」，或者换一个带声音的视频再处理。";
+            statusLabel.setText("这个视频没有声音，音频处理做不了");
+            new AlertDialog.Builder(this).setTitle("没有音轨").setMessage(msg)
+                    .setPositiveButton("知道了", null).show();
+            deleteQuiet(tempToDelete);
+            return;
+        }
+
         double speed = Math.max(0.5, Math.min(2.0, speedPct / 100.0));
+        // 倒放会把整段解码后的画面缓存在内存里，太长/太清晰直接说明，避免 OOM 闪退
+        if (reverse) {
+            double estBytes = (double) Math.max(2, srcW) * Math.max(2, srcH) * 1.5
+                    * Math.max(1.0, srcDur) * Math.max(1.0, srcFps);
+            if (estBytes > 1.2e9) {
+                working = false;
+                runBtn.setEnabled(true);
+                String msg = "倒放需要把整段画面缓存在内存里，这个视频预计要 "
+                        + String.format(Locale.US, "%.1f GB", estBytes / 1024.0 / 1024.0 / 1024.0)
+                        + "，手机内存扛不住。可以先剪短片段、降低分辨率，或者关掉倒放。";
+                statusLabel.setText("倒放太占内存，已取消");
+                new AlertDialog.Builder(this).setTitle("倒放内存不够").setMessage(msg)
+                        .setPositiveButton("知道了", null).show();
+                deleteQuiet(tempToDelete);
+                return;
+            }
+        }
+        int effW = srcW, effH = srcH;
+        if (rotIdx == 1 || rotIdx == 3) { effW = srcH; effH = srcW; }
 
         List<String> vf = new ArrayList<>();
         List<String> af = new ArrayList<>();
 
-        // 1. 像素格式
-        vf.add("format=yuv420p");
+        // 1. 像素格式（HDR10 要在 10bit 链里转，不能先压 8bit）
+        if (hdrIdx != 3) vf.add("format=yuv420p");
 
         // 2. 翻转
         if (flipIdx == 1) vf.add("hflip");
         else if (flipIdx == 2) vf.add("vflip");
         else if (flipIdx == 3) vf.add("hflip,vflip");
 
-        // 3. 旋转（桌面 rotate 表达式）
-        if (rotIdx == 1) vf.add("rotate=PI/2");
+        // 3. 旋转：用 transpose 才是真旋转并交换宽高（rotate 滤镜不改尺寸会留黑边）
+        if (rotIdx == 1) vf.add("transpose=1");
         else if (rotIdx == 2) vf.add("rotate=PI");
-        else if (rotIdx == 3) vf.add("rotate=-PI/2");
+        else if (rotIdx == 3) vf.add("transpose=2");
 
         // 4. 中心裁剪
         double f = cropPct / 100.0;
@@ -1407,7 +2039,7 @@ public class MainActivity extends Activity {
             vf.add(grayOn ? "eq=contrast=1.20:gamma=0.90:brightness=0.02" : "eq=saturation=1.48:contrast=1.20:gamma=0.90:brightness=0.02");
         } else if (hdrIdx == 3) {
             vf.add("zscale=primariesin=bt709:transferin=bt709:matrixin=bt709:rangein=limited"
-                    + ":p=bt2020:t=smpte2084:m=bt2020nc:r=limited:npl=100");
+                    + ":p=bt2020:t=smpte2084:m=bt2020nc:r=limited:npl=500");
             vf.add("format=yuv420p10le");
             codecIdx = 1; // HDR10 强制 HEVC 10bit
         }
@@ -1415,7 +2047,7 @@ public class MainActivity extends Activity {
         // 8. 方向模糊（源分辨率）
         if (blurMode == 2 && blurStrength > 0) {
             double s = Math.max(0.0, Math.min(1.0, blurStrength / 100.0));
-            double radius = Math.max(1.0, s * 60.0 * Math.max(1, srcW) / 1920.0);
+            double radius = Math.max(1.0, s * 60.0 * Math.max(1, effW) / 1920.0);
             vf.add("dblur=angle=" + angle + ":radius=" + fmt(radius) + ":planes=7");
         }
 
@@ -1459,7 +2091,7 @@ public class MainActivity extends Activity {
         else if (resIdx == 3) { canvasW = 3840; canvasH = 2160; }
         else if (resIdx == 4) { canvasW = 7680; canvasH = 4320; }
         if (canvasW > 0) {
-            int[] fit = fitSize(srcW, srcH, canvasW, canvasH);
+            int[] fit = fitSize(effW, effH, canvasW, canvasH);
             int fw = fit[0];
             int fh = fit[1];
             vf.add("scale=" + fw + ":" + fh + ":flags=lanczos");
@@ -1468,8 +2100,8 @@ public class MainActivity extends Activity {
             }
             vf.add("setsar=1");
         }
-        int outW = canvasW > 0 ? canvasW : Math.max(1, srcW);
-        int outH = canvasH > 0 ? canvasH : Math.max(1, srcH);
+        int outW = canvasW > 0 ? canvasW : Math.max(1, effW);
+        int outH = canvasH > 0 ? canvasH : Math.max(1, effH);
         int edgeMargin = Math.max(24, outH / 45);
 
         // 13. 字幕（drawtext，挂在成品画布上，字号随成品分辨率）
@@ -1510,7 +2142,7 @@ public class MainActivity extends Activity {
         if (Math.abs(volDb) > 0.05) af.add("volume=" + fmt(volDb) + "dB");
 
         // 码率：手动指定优先，否则按规格估算
-        int longSide = Math.max(srcW, srcH);
+        int longSide = Math.max(effW, effH);
         if (resIdx == 1) longSide = 1920;
         else if (resIdx == 2) longSide = 2560;
         else if (resIdx == 3) longSide = 3840;
@@ -1528,14 +2160,14 @@ public class MainActivity extends Activity {
         double segStart = 0, segEnd = 0;
         if (customRange) {
             segStart = Math.max(0, customStart);
-            segEnd = customEnd > segStart ? customEnd : totalDurationSec;
+            segEnd = customEnd > segStart ? customEnd : srcDur;
         }
 
         // 12GB 成片体积保护：按实际输出时长反推允许的最高码率，防止长片顶破 B站 12GB 上限
         double clipDur;
         if (customRange) clipDur = Math.max(0, segEnd - segStart);
         else if (limitSec > 0) clipDur = limitSec;
-        else clipDur = totalDurationSec;
+        else clipDur = srcDur;
         double effSec = clipDur / Math.max(0.1, Math.min(2.0, Math.max(0.5, speed)));
         double maxBySizeKbps = effSec > 1 ? 11.5 * 8.0 * 1024.0 / effSec * 1000.0 : 250000;
         kbps = Math.max(1000, Math.min(250000, (int) Math.min(maxBySizeKbps, kbps)));
@@ -1554,7 +2186,7 @@ public class MainActivity extends Activity {
         cmd.add("-y");
         if (customRange && segStart > 0) { cmd.add("-ss"); cmd.add(fmt(segStart)); }
         cmd.add("-i");
-        cmd.add(inputFile.getAbsolutePath());
+        cmd.add(srcFile.getAbsolutePath());
         if (hasWm) {
             cmd.add("-i");
             cmd.add(wmFile.getAbsolutePath());
@@ -1600,7 +2232,7 @@ public class MainActivity extends Activity {
 
         boolean hevc = codecIdx == 1;
         boolean hdr10 = hdrIdx == 3;
-        String preset = qualityIdx == 1 ? "ultrafast" : (qualityIdx == 2 ? "fast" : "superfast");
+        String preset = qualityIdx == 0 ? "medium" : (qualityIdx == 1 ? "fast" : "superfast");
         int maxKbps = kbps;
         int minKbps = kbps;
         int bufKbps = kbps;
@@ -1630,13 +2262,19 @@ public class MainActivity extends Activity {
             cmd.add("-bufsize"); cmd.add(bufKbps + "k");
             if (hevc) {
                 cmd.add("-tag:v"); cmd.add("hvc1");
-                cmd.add("-x265-params"); cmd.add("log-level=error:vbv-cbr=1:vbv-maxrate=" + kbps + ":vbv-bufsize=" + kbps);
+                String xp = "log-level=error";
+                if (hdr10) xp += ":hdr10-opt=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc";
+                xp += ":vbv-cbr=1:vbv-maxrate=" + kbps + ":vbv-bufsize=" + kbps;
+                cmd.add("-x265-params"); cmd.add(xp);
             } else {
                 cmd.add("-x264-params"); cmd.add("nal_hrd=cbr");
             }
             if (hdr10) {
                 cmd.add("-pix_fmt"); cmd.add("yuv420p10le");
                 cmd.add("-profile:v"); cmd.add("main10");
+                cmd.add("-color_primaries"); cmd.add("bt2020");
+                cmd.add("-color_trc"); cmd.add("smpte2084");
+                cmd.add("-colorspace"); cmd.add("bt2020nc");
             } else {
                 cmd.add("-pix_fmt"); cmd.add("yuv420p");
                 if (!hevc) { cmd.add("-profile:v"); cmd.add("high"); }
@@ -1646,7 +2284,7 @@ public class MainActivity extends Activity {
         if (isGif) {
             // GIF 无音频
         } else if (isMp3) {
-            cmd.add("-c:a"); cmd.add("libmp3lame"); cmd.add("-q:a"); cmd.add("0");
+            cmd.add("-c:a"); cmd.add("libmp3lame"); cmd.add("-b:a"); cmd.add("320k"); cmd.add("-ar"); cmd.add("48000");
         } else if (isAvi) {
             cmd.add("-c:a"); cmd.add("libmp3lame"); cmd.add("-b:a"); cmd.add("320k");
         } else if (isWebm) {
@@ -1685,6 +2323,7 @@ public class MainActivity extends Activity {
                     public void run() {
                         working = false;
                         runBtn.setEnabled(true);
+                        deleteQuiet(tempToDelete);
                         if (rc != null && rc.isValueSuccess()) {
                             progressBar.setProgress(100);
                             importToGallery();
@@ -1704,30 +2343,33 @@ public class MainActivity extends Activity {
             @Override
             public void apply(com.arthenica.ffmpegkit.Log log) {
                 if (log != null && log.getMessage() != null) {
-                    synchronized (logBuf) {
-                        logBuf.append(log.getMessage()).append('\n');
-                    }
+                    appendLog(log.getMessage());
                 }
             }
         }, new StatisticsCallback() {
             @Override
             public void apply(Statistics st) {
+                long now = System.currentTimeMillis();
+                if (now - lastStatUiMs < 250) return;
+                lastStatUiMs = now;
+                final float fps = st.getVideoFps();
+                final long frameNo = st.getVideoFrameNumber();
+                long timeMs = (long) st.getTime();
+                final double spd = st.getSpeed();
                 main.post(new Runnable() {
                     @Override
                     public void run() {
-                        float fps = st.getVideoFps();
-                        double procSec = fps > 0.01 ? st.getVideoFrameNumber() / fps : st.getTime() / 1000.0;
-                        double spd = st.getSpeed();
+                        double procSec = fps > 0.01 ? frameNo / fps : timeMs / 1000.0;
                         int pct = 0;
-                        if (totalDurationSec > 1) {
-                            pct = (int) Math.min(100, Math.max(0, procSec / totalDurationSec * 100));
+                        if (srcDur > 1) {
+                            pct = (int) Math.min(100, Math.max(0, procSec / srcDur * 100));
                         }
                         progressBar.setProgress(pct);
                         String text = "处理中… " + pct + "%  已处理 " + fmtSec(procSec);
-                        if (totalDurationSec > 1) {
-                            double remain = Math.max(0, totalDurationSec - procSec);
+                        if (srcDur > 1) {
+                            double remain = Math.max(0, srcDur - procSec);
                             if (spd > 0.05) remain = remain / spd;
-                            text += " / 共 " + fmtSec(totalDurationSec) + "，预计剩余 " + fmtSec(remain);
+                            text += " / 共 " + fmtSec(srcDur) + "，预计剩余 " + fmtSec(remain);
                         }
                         statusLabel.setText(text);
                     }
@@ -1817,7 +2459,7 @@ public class MainActivity extends Activity {
 
     // 自定义片段起止时间输入
     private void askCustomRange() {
-        if (inputUri == null) {
+        if (inputFile == null || totalDurationSec <= 0.01) {
             statusLabel.setText("请先选择一个视频，再设置自定义片段。");
             return;
         }
@@ -1860,71 +2502,136 @@ public class MainActivity extends Activity {
         previewBtn.setLayoutParams(pbLp);
         box.addView(previewBtn);
 
-        // 进入对话框先显示起点画面
-        double initStart = Math.max(0, customStart);
-        Bitmap first = frameAt(initStart);
-        if (first != null) customPreview.setImageBitmap(first);
+        // 进入对话框先显示起点画面（后台抽帧，不卡界面）
+        final double initStart = Math.max(0, customStart);
         infoLbl.setText("全片 " + fmtSec(totalDurationSec) + "，拖动下面时间看片段");
+        final ScrollView rangeScroll = new ScrollView(this);
+        rangeScroll.addView(box);
+
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap first = frameAt(initStart);
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (first != null && customPreview != null && dlgRef[0] != null && dlgRef[0].isShowing()) {
+                            customPreview.setImageBitmap(first);
+                        }
+                    }
+                });
+            }
+        }).start();
 
         previewBtn.setOnClickListener(v -> {
-            double s = parseDouble(startEt.getText().toString());
-            double e = parseDouble(endEt.getText().toString());
-            if (e <= s) e = totalDurationSec;
-            s = Math.max(0, s);
-            if (e <= s) { infoLbl.setText("片段长度为 0，无法预览"); return; }
+            double s = readStart(startEt);
+            double e = readEnd(endEt);
+            if (Double.isNaN(s) || Double.isNaN(e) || s < 0 || e > totalDurationSec + 0.01 || e <= s) {
+                infoLbl.setText("时间填错了：开始和结束要填数字（0～" + fmt(totalDurationSec) + " 秒），结束要比起始大。");
+                return;
+            }
             previewBtn.setEnabled(false);
             runPreview(s, e, infoLbl, () -> previewBtn.setEnabled(true));
         });
 
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("自定义片段（秒）")
-                .setView(box)
-                .setPositiveButton("确定", (d, w) -> {
-                    double s = parseDouble(startEt.getText().toString());
-                    double e = parseDouble(endEt.getText().toString());
-                    if (e <= s) e = totalDurationSec;
-                    customStart = Math.max(0, s);
-                    customEnd = e;
-                    statusLabel.setText("片段：" + fmtSec(customStart) + " ~ " + fmtSec(customEnd));
+                .setView(rangeScroll)
+                .setPositiveButton("确定", null)
+                .setNegativeButton("取消", (d, w) -> {
+                    // 取消自定义片段：退回「完整视频」，避免停在一个没确认的范围上
+                    if (rangeSpinner.getSelectedItemPosition() == 5) rangeSpinner.setSelection(0);
                 })
-                .setNegativeButton("取消", null)
                 .create();
+        dlgRef[0] = dlg;
+        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            double s = readStart(startEt);
+            double e = readEnd(endEt);
+            if (Double.isNaN(s) || Double.isNaN(e) || s < 0 || e > totalDurationSec + 0.01 || e <= s || e - s < 0.05) {
+                infoLbl.setText("时间填错了：开始和结束要填数字（0～" + fmt(totalDurationSec) + " 秒），结束要比起始大。");
+                return;
+            }
+            customStart = Math.max(0, Math.min(totalDurationSec, s));
+            customEnd = Math.max(customStart, Math.min(totalDurationSec, e));
+            statusLabel.setText("片段：" + fmtSec(customStart) + " ~ " + fmtSec(customEnd));
+            dlg.dismiss();
+        }));
         dlg.setOnDismissListener(d -> stopCustomPreview());
         dlg.show();
     }
 
-    // 抽取片段内等距帧并轮播
+    private double readStart(EditText et) {
+        String s = et.getText().toString().trim();
+        if (s.isEmpty()) return 0;
+        return parseSecStrict(s);
+    }
+
+    private double readEnd(EditText et) {
+        String s = et.getText().toString().trim();
+        if (s.isEmpty()) return totalDurationSec;
+        return parseSecStrict(s);
+    }
+
+    private double parseSecStrict(String t) {
+        try {
+            double v = Double.parseDouble(t.trim());
+            if (Double.isNaN(v) || Double.isInfinite(v) || v < 0) return Double.NaN;
+            return v;
+        } catch (Throwable e) {
+            return Double.NaN;
+        }
+    }
+
+    private int previewGen = 0;
+
+    // 抽取片段内等距帧并轮播（抽帧放后台）
     private void runPreview(double s, double e, TextView info, final java.lang.Runnable done) {
         stopCustomPreview();
-        int n = 8;
-        for (int i = 0; i < n; i++) {
-            double t = s + (e - s) * (n == 1 ? 0 : (double) i / (n - 1));
-            Bitmap b = frameAt(t);
-            if (b != null) playFrames.add(b);
-        }
-        if (playFrames.isEmpty()) {
-            info.setText("预览抽取失败");
-            done.run();
-            return;
-        }
-        previewing = true;
-        playIndex = 0;
-        info.setText("预览中：" + fmtSec(s) + " ~ " + fmtSec(e) + "（" + playFrames.size() + " 帧）");
-        main.postDelayed(() -> {
-            if (previewing) main.post(playStep);
-        }, 120);
-        main.postDelayed(done, 200);
+        final int gen = ++previewGen;
+        info.setText("正在抽取预览帧…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final List<Bitmap> frames = new ArrayList<>();
+                int n = 8;
+                for (int i = 0; i < n; i++) {
+                    double t = s + (e - s) * (n == 1 ? 0 : (double) i / (n - 1));
+                    Bitmap b = frameAt(t);
+                    if (b != null) frames.add(b);
+                }
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (gen != previewGen) {
+                            // 旧预览结果已作废（又点了预览或对话框已关），不再碰按钮
+                            return;
+                        }
+                        if (frames.isEmpty()) {
+                            info.setText("预览抽取失败");
+                            done.run();
+                            return;
+                        }
+                        playFrames.addAll(frames);
+                        previewing = true;
+                        playIndex = 0;
+                        info.setText("预览中：" + fmtSec(s) + " ~ " + fmtSec(e) + "（" + playFrames.size() + " 帧）");
+                        main.postDelayed(() -> {
+                            if (previewing) main.post(playStep);
+                        }, 120);
+                        main.postDelayed(done, 200);
+                    }
+                });
+            }
+        }).start();
     }
 
     private void stopCustomPreview() {
         previewing = false;
+        previewGen++;
         main.removeCallbacks(playStep);
         playFrames.clear();
         playIndex = 0;
-    }
-
-    private double parseDouble(String t) {
-        try { return Double.parseDouble(t.trim()); } catch (Throwable e) { return 0; }
     }
 
     private void playDoneBeep() {
@@ -1960,73 +2667,121 @@ public class MainActivity extends Activity {
     }
 
     private void importToGallery() {
-        try {
-            ContentResolver cr = getContentResolver();
-            ContentValues values = new ContentValues();
-            int fi = Math.min(outFormatIdx, FORMAT_EXT.length - 1);
-            String ext = FORMAT_EXT[fi];
-            String mime;
-            String relDir;
-            Uri uri;
-            switch (fi) {
-                case 4:
-                    mime = "image/gif";
-                    relDir = "Pictures/VideoStudioAndroid";
-                    uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                case 5:
-                    mime = "audio/mpeg";
-                    relDir = "Audio/VideoStudioAndroid";
-                    uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                case 3:
-                    mime = "video/webm";
-                    relDir = "Movies/VideoStudioAndroid";
-                    uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                case 6:
-                    mime = "video/avi";
-                    relDir = "Movies/VideoStudioAndroid";
-                    uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                case 1:
-                    mime = "video/x-matroska";
-                    relDir = "Movies/VideoStudioAndroid";
-                    uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                case 2:
-                    mime = "video/quicktime";
-                    relDir = "Movies/VideoStudioAndroid";
-                    uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    break;
-                default:
-                    mime = "video/mp4";
-                    relDir = "Movies/VideoStudioAndroid";
-                    uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
-                    break;
-            }
-            String name = "vs_" + new SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(new Date()) + "." + ext;
-            values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
-            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                values.put(MediaStore.MediaColumns.RELATIVE_PATH, relDir);
-            }
-            Uri dest = cr.insert(uri, values);
-            OutputStream os = cr.openOutputStream(dest);
-            copyFile(outputFile, os);
-            os.close();
-            statusLabel.setText("完成：已存到 " + relDir + "/" + name);
-        } catch (Throwable t) {
-            statusLabel.setText("保存失败：" + t.getMessage());
+        final int fi = Math.min(outFormatIdx, FORMAT_EXT.length - 1);
+        final File src = outputFile;
+        if (src == null || !src.exists()) {
+            statusLabel.setText("保存失败：输出文件不存在");
+            return;
         }
+        statusLabel.setText("处理完成，正在保存到相册…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String okMsg = null;
+                String errMsg = null;
+                try {
+                    ContentResolver cr = getContentResolver();
+                    ContentValues values = new ContentValues();
+                    String ext = FORMAT_EXT[fi];
+                    String mime;
+                    String relDir;
+                    Uri uri;
+                    String publicType;
+                    switch (fi) {
+                        case 4:
+                            mime = "image/gif";
+                            relDir = "Pictures/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_PICTURES;
+                            uri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        case 5:
+                            mime = "audio/mpeg";
+                            relDir = "Music/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MUSIC;
+                            uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        case 3:
+                            mime = "video/webm";
+                            relDir = "Movies/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MOVIES;
+                            uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        case 6:
+                            mime = "video/avi";
+                            relDir = "Movies/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MOVIES;
+                            uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        case 1:
+                            mime = "video/x-matroska";
+                            relDir = "Movies/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MOVIES;
+                            uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        case 2:
+                            mime = "video/quicktime";
+                            relDir = "Movies/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MOVIES;
+                            uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                        default:
+                            mime = "video/mp4";
+                            relDir = "Movies/VideoStudioAndroid";
+                            publicType = Environment.DIRECTORY_MOVIES;
+                            uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI;
+                            break;
+                    }
+                    String name = "vs_" + new SimpleDateFormat("yyyyMMddHHmmss", Locale.US).format(new Date()) + "." + ext;
+                    values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        values.put(MediaStore.MediaColumns.RELATIVE_PATH, relDir);
+                    } else {
+                        // Android 8/9 的 MediaStore 要显式给 DATA 完整路径，否则可能插不进去
+                        File dir = new File(Environment.getExternalStoragePublicDirectory(publicType), "VideoStudioAndroid");
+                        if (!dir.exists()) dir.mkdirs();
+                        File destFile = new File(dir, name);
+                        values.put(MediaStore.MediaColumns.DATA, destFile.getAbsolutePath());
+                    }
+                    Uri dest = cr.insert(uri, values);
+                    if (dest == null) throw new java.io.IOException("系统相册不允许创建文件（存储权限不足或空间不够）");
+                    OutputStream os = null;
+                    try {
+                        os = cr.openOutputStream(dest);
+                        if (os == null) throw new java.io.IOException("系统相册打不开输出文件");
+                        copyFile(src, os);
+                    } catch (Throwable t) {
+                        try { cr.delete(dest, null, null); } catch (Throwable ignored) { }
+                        throw t;
+                    } finally {
+                        if (os != null) try { os.close(); } catch (Throwable ignored) { }
+                    }
+                    okMsg = "完成：已存到 " + relDir + "/" + name;
+                } catch (Throwable t) {
+                    errMsg = "保存失败：" + (t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage());
+                }
+                final String fOk = okMsg, fErr = errMsg;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (!isFinishing() && !isDestroyed()) {
+                            statusLabel.setText(fOk != null ? fOk : fErr);
+                        }
+                    }
+                });
+            }
+        }).start();
     }
 
     private void copyFile(File in, OutputStream os) throws Exception {
         InputStream is = new java.io.FileInputStream(in);
-        byte[] buf = new byte[64 * 1024];
-        int n;
-        while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
-        is.close();
+        try {
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = is.read(buf)) > 0) os.write(buf, 0, n);
+        } finally {
+            try { is.close(); } catch (Throwable ignored) { }
+        }
     }
 
     // 找系统自带的中文字体文件给 drawtext 用（安卓没有雅黑，用内置思源/Noto）
