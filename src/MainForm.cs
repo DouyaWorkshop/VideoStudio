@@ -29,6 +29,8 @@ public sealed class MainForm : Form
     private HashSet<string> _availableHw = new(StringComparer.OrdinalIgnoreCase);
     private bool _ready;
     private VideoInfo _info;
+    // m4s 分片的配套音频路径（选了 video.m4s 时自动找同目录 audio.m4s）
+    private string _m4sAudioPath = "";
     private Image _thumb;
     private bool _processing;
     private CancellationTokenSource _cts;
@@ -69,7 +71,8 @@ public sealed class MainForm : Form
 
     private Label _statusLabel, _tipLabel;
     private GradientProgress _progress;
-    private ModernButton _startBtn, _cancelBtn, _openBtn, _editBtn, _audioBtn;
+    private ModernButton _startBtn, _cancelBtn, _openBtn, _editBtn, _audioBtn, _audioConvBtn, _cutBtn;
+    private List<ClipSegment> _clips = new();
 
     private NotifyIcon _tray;
     private Panel _root;
@@ -267,6 +270,7 @@ public sealed class MainForm : Form
             await Task.Delay(600).ConfigureAwait(true);
             if (IsDisposed || _processing || _updateBusy) return;
 
+            // 增量更新已撤掉（老是失败）：一律下载完整安装包 / 便携包更新
             string flow = info.IsPortable
                 ? "直接替换你现在这个 exe，路径和免安装形态都不变"
                 : (Updater.IsInstalledVersion()
@@ -277,7 +281,7 @@ public sealed class MainForm : Form
                 $"发现新版本 {info.Tag}（当前 v{AppVersion.Text}）。\n\n更新后会{flow}。\n\n现在更新吗？",
                 "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
 
-            if (r == DialogResult.Yes) await CheckUpdateInteractiveAsync();
+            if (r == DialogResult.Yes) await CheckUpdateInteractiveAsync(info);
         }
         catch
         {
@@ -285,7 +289,7 @@ public sealed class MainForm : Form
         }
     }
 
-    private async Task CheckUpdateInteractiveAsync()
+    private async Task CheckUpdateInteractiveAsync(UpdateInfo prechecked = null)
     {
         if (_updateBusy) return;
         _updateBusy = true;
@@ -293,7 +297,7 @@ public sealed class MainForm : Form
         try
         {
             SetStatus("正在检查更新…", Theme.SubText);
-            var info = await Updater.CheckAsync(AppVersion.Text, CancellationToken.None);
+            var info = prechecked ?? await Updater.CheckAsync(AppVersion.Text, CancellationToken.None);
             if (info == null)
             {
                 SetStatus("已是最新版本 v" + AppVersion.Text, Theme.SubText);
@@ -323,13 +327,15 @@ public sealed class MainForm : Form
                          flowText +
                          "\n现在更新吗？";
 
-            if (MessageBox.Show(this, msg, "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            // 启动检查时已经问过一次「现在更新吗」，这里不再弹第二遍确认框
+            if (prechecked == null && MessageBox.Show(this, msg, "发现新版本", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
                 SetStatus("已取消更新", Theme.SubText);
                 return;
             }
 
             using var cts = new CancellationTokenSource();
+
             downloaded = await Updater.DownloadAsync(info, (got, total) =>
             {
                 PostUi(() =>
@@ -410,7 +416,7 @@ public sealed class MainForm : Form
 
         Lbl(dlg, "更新源", 20, 24, 76, 22, 9f, false, Theme.SubText);
         var kindPicker = new Picker { Location = new Point(100, 22), Size = new Size(200, 30) };
-        kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub（备用接力）", "关闭自动更新" });
+        kindPicker.SetItems(new[] { "Gitee（国内首选）", "GitHub 镜像（暂停，仍走 Gitee）", "关闭自动更新" });
         kindPicker.SelectedIndex = Updater.Kind switch
         {
             UpdateKind.Gitee => 0,
@@ -443,7 +449,7 @@ public sealed class MainForm : Form
 
         var autoTgl = new ToggleSwitch { Location = new Point(20, 196), Size = new Size(46, 24), Checked = _autoUpdateCheck };
         dlg.Controls.Add(autoTgl);
-        Lbl(dlg, "启动时自动检查更新（只在状态栏提示，不自动安装）", 78, 196, 370, 24, 8.6f, false, Theme.Text);
+        Lbl(dlg, "启动时自动检查更新（发现新版会弹窗问你要不要更新）", 78, 196, 370, 24, 8.6f, false, Theme.Text);
 
         var okBtn = new ModernButton
         {
@@ -797,8 +803,8 @@ public sealed class MainForm : Form
         {
             Text = "画面剪辑",
             Kind = ModernButton.ButtonKind.Secondary,
-            Location = new Point(862, 68),
-            Size = new Size(130, 30),
+            Location = new Point(838, 68),
+            Size = new Size(88, 30),
             Font = Theme.F(9f, true)
         };
         exportCard.Controls.Add(_editBtn);
@@ -807,11 +813,31 @@ public sealed class MainForm : Form
         {
             Text = "音频调节",
             Kind = ModernButton.ButtonKind.Secondary,
-            Location = new Point(1002, 68),
-            Size = new Size(130, 30),
+            Location = new Point(930, 68),
+            Size = new Size(88, 30),
             Font = Theme.F(9f, true)
         };
         exportCard.Controls.Add(_audioBtn);
+
+        _audioConvBtn = new ModernButton
+        {
+            Text = "音频转换",
+            Kind = ModernButton.ButtonKind.Secondary,
+            Location = new Point(1022, 68),
+            Size = new Size(88, 30),
+            Font = Theme.F(9f, true)
+        };
+        exportCard.Controls.Add(_audioConvBtn);
+
+        _cutBtn = new ModernButton
+        {
+            Text = "剪辑片段",
+            Kind = ModernButton.ButtonKind.Secondary,
+            Location = new Point(1114, 68),
+            Size = new Size(88, 30),
+            Font = Theme.F(9f, true)
+        };
+        exportCard.Controls.Add(_cutBtn);
 
         Lbl(exportCard, "黑白风格", 550, 52, 140, 16, 8f, false, Theme.SubText);
         _grayPicker = new Picker { Location = new Point(550, 68), Size = new Size(140, 30) };
@@ -866,6 +892,8 @@ public sealed class MainForm : Form
         _outDirBtn.Click += (s, e) => PickFolder();
         _editBtn.Click += (s, e) => OpenEditDialog();
         _audioBtn.Click += (s, e) => OpenAudioDialog();
+        _audioConvBtn.Click += async (s, e) => await OpenAudioConvertDialogAsync();
+        _cutBtn.Click += (s, e) => OpenCutDialog();
 
         _tglBlur.CheckedChanged += (s, e) => { ApplyCardEnabled(_body1, _tglBlur.Checked && !_processing); UpdateBlurLabels(); UpdateSummary(); };
         _tglUpscale.CheckedChanged += (s, e) => { ApplyCardEnabled(_body2, _tglUpscale.Checked && !_processing); UpdateCanvasLabel(); UpdateSummary(); };
@@ -950,6 +978,8 @@ public sealed class MainForm : Form
         _settingsBtn.Enabled = on;
         _editBtn.Enabled = on;
         _audioBtn.Enabled = on;
+        _audioConvBtn.Enabled = on;
+        _cutBtn.Enabled = on;
         _tglBlur.Enabled = on;
         _tglUpscale.Enabled = on;
         _tglFps.Enabled = on;
@@ -1511,13 +1541,13 @@ public sealed class MainForm : Form
             if (of.ShowDialog(this) == DialogResult.OK) { wmPath = of.FileName; wmName.Text = Path.GetFileName(wmPath); }
         };
 
-        Lbl(dlg, "位置", 24, 486, 80, 26, 10f, true, Theme.Text);
-        var wmPos = new Picker { Location = new Point(110, 484), Size = new Size(176, 30) };
+        Lbl(dlg, "位置", 24, 486, 46, 26, 10f, true, Theme.Text);
+        var wmPos = new Picker { Location = new Point(72, 484), Size = new Size(150, 30) };
         wmPos.SetItems(PosLabels); wmPos.SelectedIndex = _watermarkPos;
         dlg.Controls.Add(wmPos);
-        Lbl(dlg, "大小", 300, 486, 60, 26, 10f, true, Theme.Text);
+        Lbl(dlg, "大小", 236, 486, 40, 26, 10f, true, Theme.Text);
         var wmScaleVal = Lbl(dlg, $"{_watermarkScalePct}%", 420, 486, 76, 26, 9.5f, true, Theme.Accent, ContentAlignment.MiddleRight);
-        var wmScale = new AccentSlider { Location = new Point(366, 484), Size = new Size(100, 28), AccentColor = Theme.Violet, Minimum = 5, Maximum = 60, Value = _watermarkScalePct };
+        var wmScale = new AccentSlider { Location = new Point(280, 484), Size = new Size(134, 28), AccentColor = Theme.Violet, Minimum = 5, Maximum = 60, Value = _watermarkScalePct };
         dlg.Controls.Add(wmScale);
         wmScale.ValueChanged += (s, e) => wmScaleVal.Text = $"{wmScale.Value}%";
 
@@ -1569,6 +1599,39 @@ public sealed class MainForm : Form
         _watermarkPos = wmPos.SelectedIndex;
         _watermarkOpacity = op.Value;
         UpdateSummary();
+    }
+
+    private void OpenCutDialog()
+    {
+        if (_info == null)
+        {
+            MessageBox.Show(this, "请先选择一个视频，再打开剪辑片段。", "还没有视频", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        using var dlg = new CutEditDialog(_info.Path, _info.Duration, _clips, _ffmpegPath, _info.Fps);
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        _clips = dlg.ResultClips ?? new List<ClipSegment>();
+        if (_clips.Count > 0)
+            SetStatus($"已设置剪辑：保留 {_clips.Count} 段，共 {Theme.FormatTime(_clips.Sum(c => Math.Max(0, c.End - c.Start)))}", Theme.Good);
+        else
+            SetStatus("剪辑已清空：使用完整原片", Theme.SubText);
+        UpdateSummary();
+    }
+
+    private async Task OpenAudioConvertDialogAsync()
+    {
+        try
+        {
+            var st = await GetEngineAsync();
+            string defIn = _info != null && File.Exists(_info.Path) ? _info.Path : "";
+            string defDir = Directory.Exists(_outDirBox.Text.Trim()) ? _outDirBox.Text.Trim() : "";
+            using var dlg = new AudioConvertForm(st.Ffmpeg, defIn, defDir);
+            dlg.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, "打开音频格式转换失败：\n" + ex.Message, "音频格式转换", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void OpenAudioDialog()
@@ -1819,11 +1882,15 @@ public sealed class MainForm : Form
         else if (_audioPicker.SelectedIndex == 5) feats.Add("手动调音");
         else if (_audioPicker.SelectedIndex == 6) feats.Add("杜比 5.1");
         if (_audioPreset > 0) feats.Add(new[] { "3D环绕", "超重低音", "浴室", "音乐厅", "听筒", "钢琴", "流行", "蓝调", "清澈人声" }[_audioPreset - 1]);
+        if (_grayPicker.SelectedIndex > 0)
+            feats.Add(new[] { "黑白·普通", "黑白·淡一点", "黑白·黑得狠", "黑白·最浓", "黑白·老电影", "老照片·发黄" }[Math.Clamp(_grayPicker.SelectedIndex - 1, 0, 5)]);
         if (_rotIdx != 0) feats.Add("旋转");
         if (_flipH || _flipV) feats.Add("镜像");
         if (_cropPct < 100) feats.Add("裁剪");
         if (_speedPct != 100) feats.Add($"{_speedPct}% 变速");
         if (_reverse) feats.Add("倒放");
+        if (_clips != null && _clips.Count > 0)
+            feats.Add($"剪辑 {_clips.Count} 段（{Theme.FormatTime(_clips.Sum(c => Math.Max(0, c.End - c.Start)))}）");
         if (!string.IsNullOrWhiteSpace(_subtitleText)) feats.Add("字幕");
         if (!string.IsNullOrWhiteSpace(_watermarkPath)) feats.Add("水印");
         string featText = feats.Count > 0 ? string.Join(" + ", feats) : "未启用功能";
@@ -1857,7 +1924,7 @@ public sealed class MainForm : Form
             Font = Theme.F(9f), AutoScaleMode = AutoScaleMode.Dpi
         };
 
-        Lbl(dlg, "粘贴视频链接（B站/抖音等，仅下载你有权使用的视频）", 24, 18, 452, 20, 10f, true, Theme.Text);
+        Lbl(dlg, "粘贴视频链接（B站 / 抖音 / 小红书，仅下载你有权使用的视频）", 24, 18, 452, 20, 10f, true, Theme.Text);
         var urlBox = new TextBox
         {
             Location = new Point(24, 46), Size = new Size(452, 28),
@@ -1885,38 +1952,84 @@ public sealed class MainForm : Form
         dlg.CancelButton = cancel;
 
         using var cts = new CancellationTokenSource();
-        cancel.Click += (s, e) => { try { cts.Cancel(); } catch { } dlg.Close(); };
-        urlBox.TextChanged += (s, e) => ok.Enabled = !string.IsNullOrWhiteSpace(urlBox.Text);
+        bool downloading = false;
+        cancel.Click += (s, e) =>
+        {
+            if (downloading)
+            {
+                // 下载中点取消：只取消下载，不关窗口，等后台任务收尾后再让用户决定
+                try { cts.Cancel(); } catch { }
+                status.ForeColor = Theme.SubText;
+                status.Text = "正在取消下载…";
+                cancel.Enabled = false;
+                ok.Enabled = false;
+                return;
+            }
+            dlg.Close();
+        };
+        urlBox.TextChanged += (s, e) => { if (!downloading && !cts.IsCancellationRequested) ok.Enabled = !string.IsNullOrWhiteSpace(urlBox.Text); };
 
         string downloaded = null;
         ok.Click += async (s, e) =>
         {
             string url = urlBox.Text.Trim();
             if (string.IsNullOrWhiteSpace(url)) return;
+            downloading = true;
             ok.Enabled = false;
-            cancel.Enabled = false;
+            cancel.Text = "取消下载";
+            cancel.Enabled = true;
+            urlBox.Enabled = false;
+            quality.Enabled = false;
             progress.Value = 0;
+            status.ForeColor = Theme.SubText;
             try
             {
                 status.Text = "正在解析视频…";
                 var engine = await GetEngineAsync();
                 string outDir = string.IsNullOrWhiteSpace(_outDirBox.Text) ? Environment.GetFolderPath(Environment.SpecialFolder.Desktop) : _outDirBox.Text;
-                string yt = FfmpegService.EnsureYtDlp();
-                var probe = await FfmpegService.ProbeOnlineAsync(yt, url, cts.Token);
+                var probe = await OnlineDownloader.ProbeAsync(url, cts.Token);
                 status.Text = $"已找到：{probe.Title}（{Theme.FormatTime(probe.Duration)}），开始下载…";
-                downloaded = await FfmpegService.DownloadOnlineAsync(yt, engine.Ffmpeg, url, quality.SelectedIndex, outDir,
+                downloaded = await OnlineDownloader.DownloadAsync(url, quality.SelectedIndex, outDir, engine.Ffmpeg,
                     pc => progress.Value = (float)(pc / 100.0), cts.Token);
+                downloading = false;
                 status.Text = "下载完成，正在导入工坊…";
                 dlg.DialogResult = DialogResult.OK;
                 dlg.Close();
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                downloading = false;
+                if (!dlg.IsDisposed)
+                {
+                    status.ForeColor = Theme.SubText;
+                    status.Text = "已取消下载。关闭窗口后可重新打开再下载。";
+                    urlBox.Enabled = false;
+                    quality.Enabled = false;
+                    cancel.Text = "关闭";
+                    cancel.Enabled = true;
+                    ok.Enabled = false;
+                }
+            }
             catch (Exception ex)
             {
-                status.Text = "失败：" + ex.Message;
-                status.ForeColor = Theme.Warn;
-                ok.Enabled = true;
-                cancel.Enabled = true;
+                downloading = false;
+                if (!dlg.IsDisposed)
+                {
+                    status.ForeColor = Theme.Warn;
+                    status.Text = "失败：" + ex.Message;
+                    urlBox.Enabled = true;
+                    quality.Enabled = true;
+                    cancel.Text = "取消";
+                    cancel.Enabled = true;
+                    ok.Enabled = true;
+                }
+            }
+        };
+        dlg.FormClosing += (s, e) =>
+        {
+            if (downloading)
+            {
+                try { cts.Cancel(); } catch { }
             }
         };
 
@@ -1930,7 +2043,7 @@ public sealed class MainForm : Form
         using var dlg = new OpenFileDialog
         {
             Title = "选择视频文件",
-            Filter = "视频文件|*.mp4;*.mov;*.mkv;*.avi;*.flv;*.webm;*.m4v;*.ts;*.wmv;*.mpg;*.mpeg;*.3gp;*.m2ts|所有文件|*.*",
+            Filter = "视频文件|*.mp4;*.mov;*.mkv;*.avi;*.flv;*.webm;*.m4v;*.m4s;*.ts;*.wmv;*.mpg;*.mpeg;*.3gp;*.m2ts|所有文件|*.*",
             CheckFileExists = true,
             Multiselect = false
         };
@@ -2190,11 +2303,21 @@ public sealed class MainForm : Form
             Size = new Size(104, 28),
             Kind = ModernButton.ButtonKind.Secondary
         };
-        resetBtn.Click += (s, e) => ResetAllSettings();
+        bool skipSaveOnClose = false;
+        resetBtn.Click += (s, e) =>
+        {
+            if (ResetAllSettings())
+            {
+                // 参数已全部回默认，设置框里旧控件还是旧值，关窗时不能再拿它们覆盖回去
+                skipSaveOnClose = true;
+                dlg.Close();
+            }
+        };
         bottomPanel.Controls.Add(resetBtn);
 
         dlg.FormClosing += (s, e) =>
         {
+            if (skipSaveOnClose) return;
             _remember = remember.Checked;
             _cleanTempOnExit = cleanExit.Checked;
             _openFolderOnDone = openDone.Checked;
@@ -2226,6 +2349,9 @@ public sealed class MainForm : Form
         _sharpSlider.Value = 55;
 
         _tglFps.Checked = true;
+        _customFps = 0;
+        _fpsWarnIgnored = false;
+        _fpsPicker.SetItems(FpsItems());
         _fpsPicker.SelectedIndex = 2;
         _fpsQualityPicker.SelectedIndex = 2;
         _grayPicker.SelectedIndex = 0;
@@ -2253,6 +2379,7 @@ public sealed class MainForm : Form
         _audioLoud = 50;
 
         _rotIdx = 0; _flipH = false; _flipV = false; _cropPct = 100; _speedPct = 100; _reverse = false;
+        _clips = new List<ClipSegment>();
 
         _subtitleText = ""; _subtitleSize = 24; _subtitleColor = 0; _subtitlePos = 3;
         _watermarkPath = ""; _watermarkScalePct = 20; _watermarkPos = 1; _watermarkOpacity = 85;
@@ -2264,6 +2391,9 @@ public sealed class MainForm : Form
         _threadIdx = 0;
         _livePreview = false;
         _autoUpdateCheck = true;
+        Updater.Kind = UpdateKind.Gitee;
+        Updater.Repo = "liyuanzhi520/VideoStudio";
+        Updater.DownloadPage = "https://gitee.com/liyuanzhi520/VideoStudio/releases";
 
         _accentIdx = 0;
         Theme.Accent = Theme.AccentChoices[0];
@@ -2273,14 +2403,14 @@ public sealed class MainForm : Form
         _outDirBox.Text = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
     }
 
-    private void ResetAllSettings()
+    private bool ResetAllSettings()
     {
         var r = MessageBox.Show(this,
             "把工坊的全部设置恢复成默认值？\n\n" +
             "会清空已保存的参数（动态模糊 / 4K / 帧率 / 音频 / 码率 / 输出目录 / 外观等），\n" +
             "已经做好的成片和临时文件不受影响。",
             "恢复默认设置", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
-        if (r != DialogResult.Yes) return;
+        if (r != DialogResult.Yes) return false;
 
         try
         {
@@ -2296,10 +2426,12 @@ public sealed class MainForm : Form
             UpdateHdrUi();
             SetStatus("已恢复默认设置", Theme.Good);
             MessageBox.Show(this, "全部设置已恢复默认。", "恢复默认设置", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return true;
         }
         catch (Exception ex)
         {
             MessageBox.Show(this, "恢复默认失败：\n\n" + ex.Message, "恢复默认设置", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
         }
     }
 
@@ -2319,6 +2451,7 @@ public sealed class MainForm : Form
         int token = ++_loadToken;
         _info = null;
         _lastOutputPath = null;
+        _clips = new List<ClipSegment>();
         _openBtn.Visible = false;
         _preview.Image = null;
         DisposeThumb();
@@ -2335,14 +2468,30 @@ public sealed class MainForm : Form
         try
         {
             var engine = await GetEngineAsync();
-            var info = await Task.Run(() => FfmpegService.ProbeAsync(engine.Ffmpeg, path));
-            if (token != _loadToken) return;
+            VideoInfo info;
+            _m4sAudioPath = "";
+            if (FfmpegService.IsM4sInput(path))
+            {
+                var m4s = await ResolveM4sAsync(engine.Ffmpeg, path);
+                if (token != _loadToken) return;
+                info = m4s.Info;
+                _m4sAudioPath = m4s.AudioPath ?? "";
+            }
+            else
+            {
+                info = await Task.Run(() => FfmpegService.ProbeAsync(engine.Ffmpeg, path));
+                if (token != _loadToken) return;
+            }
             _info = info;
             _customEnd = Math.Min(_customEnd, info.Duration);
             _customStart = Math.Min(_customStart, Math.Max(0, info.Duration - 1));
             if (IsCustomRange && _customEnd <= _customStart) { _customStart = 0; _customEnd = info.Duration; }
             _fileNameLabel.Text = info.FileName;
             string audioText = info.HasAudio ? "含音频" : "无音频";
+            if (FfmpegService.IsM4sInput(info.Path))
+                audioText = string.IsNullOrEmpty(_m4sAudioPath)
+                    ? "m4s 分片（同目录没找到音频分片，只能出画面）"
+                    : "m4s 分片（已自动配上声音 " + Path.GetFileName(_m4sAudioPath) + "）";
             string hdrTag = info.IsHdr ? "  ·  HDR 源" : "";
             _infoLabel.Text = $"{info.ResolutionText}  ·  {info.FpsText}  ·  {info.DurationText}  ·  {info.Codec}  ·  {info.SizeText}  ·  {audioText}{hdrTag}";
             string dir = Path.GetDirectoryName(path);
@@ -2353,7 +2502,7 @@ public sealed class MainForm : Form
             UpdateSummary();
             SetStatus("就绪 · 点击「开始处理」", Theme.SubText);
             _tipLabel.Text = DefaultTip;
-            _ = LoadThumbnailAsync(path, info, token);
+            _ = LoadThumbnailAsync(info.Path, info, token);
         }
         catch (Exception ex)
         {
@@ -2374,6 +2523,57 @@ public sealed class MainForm : Form
                 UpdateSummary();
             }
         }
+    }
+
+    // B站缓存的 m4s 分片：画面和声音是两个文件（video.m4s / audio.m4s），同一目录里自动配成一对。
+    // 不管用户选中的是哪个，都统一成「视频分片当主输入 + 音频分片另存一路」。
+    private async Task<(string AudioPath, VideoInfo Info)> ResolveM4sAsync(string ffmpeg, string path)
+    {
+        string self = Path.GetFullPath(path);
+        bool selfIsAudio = await FfmpegService.IsAudioOnlyM4sAsync(ffmpeg, path);
+        string audioPath = selfIsAudio ? path : "";
+        VideoInfo useInfo = null;
+        if (!selfIsAudio) useInfo = await Task.Run(() => FfmpegService.ProbeAsync(ffmpeg, path));
+        string dir = Path.GetDirectoryName(path) ?? "";
+        string[] siblings;
+        try { siblings = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.m4s") : Array.Empty<string>(); }
+        catch { siblings = Array.Empty<string>(); }
+        var ordered = siblings
+            .Where(p => !string.Equals(Path.GetFullPath(p), self, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p =>
+            {
+                string n = Path.GetFileName(p).ToLowerInvariant();
+                if (selfIsAudio) return n == "video.m4s" ? 0 : 1;
+                return n == "audio.m4s" ? 0 : 1;
+            })
+            .ToArray();
+        foreach (var f in ordered)
+        {
+            if (selfIsAudio)
+            {
+                try
+                {
+                    var fi = await Task.Run(() => FfmpegService.ProbeAsync(ffmpeg, f));
+                    if (fi.Width >= 2)
+                    {
+                        useInfo = fi;
+                        useInfo.HasAudio = true;   // 声音来自用户选中的音频分片
+                        audioPath = self;
+                        break;
+                    }
+                }
+                catch { }
+            }
+            else if (await FfmpegService.IsAudioOnlyM4sAsync(ffmpeg, f))
+            {
+                audioPath = f;
+                useInfo.HasAudio = true;
+                break;
+            }
+        }
+        if (useInfo == null)
+            throw new InvalidOperationException("这是 B站缓存的音频 m4s（只有声音），同目录里没找到对应的视频 m4s。");
+        return (audioPath, useInfo);
     }
 
     private async Task LoadThumbnailAsync(string path, VideoInfo info, int token)
@@ -2509,6 +2709,7 @@ public sealed class MainForm : Form
         {
             InputPath = _info.Path,
             Info = _info,
+            M4sAudioPath = _m4sAudioPath ?? "",
             Blur = !_tglBlur.Checked ? BlurMode.Off : (_blurMode.SelectedIndex == 1 ? BlurMode.Directional : BlurMode.Temporal),
             BlurStrength = _blurSlider.Value,
             BlurAngle = _angleSlider.Value,
@@ -2521,7 +2722,7 @@ public sealed class MainForm : Form
             FpsQuality = (FpsQuality)Math.Clamp(_fpsQualityPicker.SelectedIndex, 0, 2),
             GrayStyle = (GrayStyle)Math.Clamp(_grayPicker.SelectedIndex, 0, 6),
             Codec = hdr10 ? EncodeCodec.HEVC : (_codecPicker.SelectedIndex == 1 ? EncodeCodec.HEVC : EncodeCodec.H264),
-            OutputFormat = FormatFromIndex(_formatPicker.SelectedIndex),
+            OutputFormat = FfmpegService.IsM4sInput(_info.Path) ? OutFormat.Mp4 : FormatFromIndex(_formatPicker.SelectedIndex),
             Accel = _accelPicker.SelectedIndex switch
             {
                 1 => AccelMode.Cpu,
@@ -2550,6 +2751,7 @@ public sealed class MainForm : Form
             CropScale = _cropPct / 100.0,
             Speed = _speedPct / 100.0,
             Reverse = _reverse,
+            Clips = _clips != null ? _clips.Select(c => new ClipSegment { Start = c.Start, End = c.End }).ToList() : new List<ClipSegment>(),
             SubtitleText = _subtitleText,
             SubtitleSize = _subtitleSize,
             SubtitleColor = SubColorName(_subtitleColor),
@@ -2572,11 +2774,27 @@ public sealed class MainForm : Form
             MessageBox.Show(this, "请先选择一个视频（点击左侧预览框，或把视频文件拖进窗口）。", "还没有视频", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (!_tglBlur.Checked && !_tglUpscale.Checked && !_tglFps.Checked)
+        bool isM4s = FfmpegService.IsM4sInput(_info.Path);
+        bool anyFeature = _tglBlur.Checked || _tglUpscale.Checked || _tglFps.Checked
+            || _grayPicker.SelectedIndex > 0 || _hdrPicker.SelectedIndex > 0
+            || _audioPicker.SelectedIndex > 0 || _audioPreset > 0
+            || _rotIdx != 0 || _flipH || _flipV || _cropPct < 100 || _speedPct != 100 || _reverse
+            || (_clips != null && _clips.Count > 0)
+            || !string.IsNullOrWhiteSpace(_subtitleText) || !string.IsNullOrWhiteSpace(_watermarkPath)
+            || _formatPicker.SelectedIndex != 0;
+        if (!isM4s && !anyFeature)
         {
-            MessageBox.Show(this, "请至少开启一项功能：动态模糊、4K 超清重制或高帧率超分。", "未开启功能", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, "请至少开启一项功能：动态模糊、4K 超清重制、高帧率超分、黑白风格、HDR 或音频/剪辑效果。", "未开启功能", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
+        bool m4sHasEffects = isM4s && (_grayPicker.SelectedIndex > 0
+            || (_tglBlur.Checked && _blurSlider.Value > 0)
+            || _tglUpscale.Checked || _tglFps.Checked || _hdrPicker.SelectedIndex > 0
+            || _audioPicker.SelectedIndex > 0 || _audioPreset > 0 || _audioVolume != 50
+            || RangeSeconds > 0.01 || (IsCustomRange && _customStart > 0.01)
+            || _rotIdx != 0 || _flipH || _flipV || _cropPct < 100 || _speedPct != 100 || _reverse
+            || (_clips != null && _clips.Count > 0)
+            || !string.IsNullOrWhiteSpace(_subtitleText) || !string.IsNullOrWhiteSpace(_watermarkPath));
 
         string outDir = _outDirBox.Text.Trim();
         if (string.IsNullOrEmpty(outDir)) outDir = Path.GetDirectoryName(_info.Path) ?? Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
@@ -2606,6 +2824,16 @@ public sealed class MainForm : Form
 
         var o = BuildOptions(outDir);
         o.OutputPath = FfmpegService.BuildOutputPath(o);
+        if (isM4s && !m4sHasEffects)
+        {
+            // m4s 纯合成：文件名就叫「原片段名_合成.mp4」，不带效果标签（它只做原样合成，不跑效果）
+            string mstem = Path.GetFileNameWithoutExtension(o.InputPath);
+            if (string.IsNullOrEmpty(mstem)) mstem = "视频";
+            string mcand = Path.Combine(outDir, mstem + "_合成.mp4");
+            int mn = 2;
+            while (File.Exists(mcand)) { mcand = Path.Combine(outDir, mstem + "_合成_" + mn + ".mp4"); mn++; }
+            o.OutputPath = mcand;
+        }
         // 用户自定义文件名优先：只取名字主体，扩展名一律跟随输出格式，避免与编码容器不符
         string customName = Path.GetFileNameWithoutExtension(_outNameBox.Text.Trim());
         if (!string.IsNullOrWhiteSpace(customName))
@@ -2892,6 +3120,19 @@ public sealed class MainForm : Form
             _cropPct = Int("cropPct", _cropPct, 60, 100);
             _speedPct = Int("speedPct", _speedPct, 50, 200);
             _reverse = Bool("reverse", false);
+            _clips = new List<ClipSegment>();
+            if (map.TryGetValue("clips", out var clipsSaved) && !string.IsNullOrWhiteSpace(clipsSaved))
+            {
+                foreach (var part in clipsSaved.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var ab = part.Split('-');
+                    if (ab.Length == 2
+                        && double.TryParse(ab[0], NumberStyles.Float, CultureInfo.InvariantCulture, out double cs)
+                        && double.TryParse(ab[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ce)
+                        && ce > cs)
+                        _clips.Add(new ClipSegment { Start = cs, End = ce });
+                }
+            }
             _subtitleText = Unesc(Str("subtitleText", ""));
             _subtitleSize = Int("subtitleSize", _subtitleSize, 10, 120);
             _subtitleColor = Int("subtitleColor", _subtitleColor, 0, 5);
@@ -2956,10 +3197,24 @@ public sealed class MainForm : Form
         {
             var dir = Path.GetDirectoryName(SettingsPath);
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            // 没勾「记住上次参数」时也要把 remember=False 本身记下来，否则下次启动又变回记住参数了
+            // 没勾「记住上次参数」时也要把 remember=False 本身记下来，否则下次启动又变回记住参数了；
+            // 外观、更新源、清理临时文件这些偏好不属于处理参数，仍然要保留
             if (!_remember)
             {
-                File.WriteAllLines(SettingsPath, new[] { "remember=False" });
+                File.WriteAllLines(SettingsPath, new[]
+                {
+                    "remember=" + _remember,
+                    "accentIdx=" + _accentIdx,
+                    "cleanTempExit=" + _cleanTempOnExit,
+                    "openFolderDone=" + _openFolderOnDone,
+                    "soundDone=" + _soundOnDone,
+                    "threadIdx=" + _threadIdx,
+                    "livePreview=" + _livePreview,
+                    "autoUpdate=" + _autoUpdateCheck,
+                    "updateKind=" + (int)Updater.Kind,
+                    "updateRepo=" + Updater.Repo,
+                    "updatePage=" + Updater.DownloadPage
+                });
                 return;
             }
             var lines = new[]
@@ -3007,6 +3262,8 @@ public sealed class MainForm : Form
                 "cropPct=" + _cropPct,
                 "speedPct=" + _speedPct,
                 "reverse=" + _reverse,
+                "clips=" + string.Join(",", (_clips ?? new List<ClipSegment>()).Select(c =>
+                    c.Start.ToString("0.###", CultureInfo.InvariantCulture) + "-" + c.End.ToString("0.###", CultureInfo.InvariantCulture))),
                 "subtitleText=" + Esc(_subtitleText),
                 "subtitleSize=" + _subtitleSize,
                 "subtitleColor=" + _subtitleColor,

@@ -12,9 +12,9 @@
     <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
     <ApplicationVisualStyles>true</ApplicationVisualStyles>
     <ApplicationUseCompatibleTextRendering>false</ApplicationUseCompatibleTextRendering>
-    <Version>2.08</Version>
-    <FileVersion>2.08.0.0</FileVersion>
-    <AssemblyVersion>2.08.0.0</AssemblyVersion>
+    <Version>2.30</Version>
+    <FileVersion>2.30.0.0</FileVersion>
+    <AssemblyVersion>2.30.0.0</AssemblyVersion>
     <AssemblyTitle>超清视频工坊</AssemblyTitle>
     <Product>超清视频工坊</Product>
     <Company>超清视频工坊</Company>
@@ -24,8 +24,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="tools\ffmpeg.exe" LogicalName="ffmpeg.exe" Condition="Exists('tools\ffmpeg.exe')" />
-    <EmbeddedResource Include="tools\yt-dlp.exe" LogicalName="yt-dlp.exe" Condition="Exists('tools\yt-dlp.exe')" />
+    <!-- ffmpeg / yt-dlp 改成放进程序目录的 tools 子文件夹（不再塞进 VideoStudio.dll），
+         这样主程序 dll 只有几百 KB，增量更新只下一两个小文件就能升级 -->
+    <None Include="tools\ffmpeg.exe" Condition="Exists('tools\ffmpeg.exe')">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <TargetPath>tools\ffmpeg.exe</TargetPath>
+    </None>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
     <EmbeddedResource Include="app.png" LogicalName="app.png" />
   </ItemGroup>

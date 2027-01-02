@@ -80,10 +80,21 @@ public enum AudioMode { Off, Enhance, Lossless, Lossless192, Mastering, Manual, 
 // 黑白风格档位：数值与界面下拉索引一一对应
 public enum GrayStyle { Off = 0, Natural = 1, SoftGrey = 2, Hard = 3, Deep = 4, Film = 5, Warm = 6 }
 
+/// <summary>多段剪辑里保留的一段（源视频时间，秒）。</summary>
+public sealed class ClipSegment
+{
+    public double Start { get; set; }
+    public double End { get; set; }
+}
+
 public sealed class ProcessOptions
 {
+    // 多段剪辑：按列表顺序保留这些片段再拼成一个视频；为空或等于整段原片就不剪
+    public List<ClipSegment> Clips { get; set; } = new();
     public string InputPath { get; set; }
     public VideoInfo Info { get; set; }
+    // m4s 视频分片配套的音频 m4s 路径（B站缓存 video.m4s + audio.m4s 无损合成 MP4 用）
+    public string M4sAudioPath { get; set; } = "";
 
     public BlurMode Blur { get; set; } = BlurMode.Temporal;
     public int BlurStrength { get; set; } = 60;
@@ -257,7 +268,8 @@ public static class FfmpegService
         {
             string dir = Path.Combine(Path.GetTempPath(), "VideoStudio");
             if (!Directory.Exists(dir)) return;
-            foreach (var f in Directory.GetFiles(dir, "thumb_*.*")) TryDelete(f);
+            foreach (var pattern in new[] { "thumb_*.*", "live_*.*", "clip_*.*" })
+                foreach (var f in Directory.GetFiles(dir, pattern)) TryDelete(f);
         }
         catch { }
     }
@@ -266,6 +278,7 @@ public static class FfmpegService
     public static void KillHelperProcesses()
     {
         string binDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoStudio", "bin");
+        string appDir = AppContext.BaseDirectory ?? "";
         foreach (var name in new[] { "ffmpeg", "ffprobe", "ffplay", "yt-dlp" })
         {
             Process[] procs;
@@ -277,7 +290,8 @@ public static class FfmpegService
                     string path = null;
                     try { path = p.MainModule?.FileName; } catch { }
                     if (string.IsNullOrEmpty(path)) continue;
-                    if (!path.StartsWith(binDir, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!path.StartsWith(binDir, StringComparison.OrdinalIgnoreCase) &&
+                        !(appDir.Length > 0 && path.StartsWith(appDir, StringComparison.OrdinalIgnoreCase))) continue;
                     try { if (!p.HasExited) p.Kill(true); } catch { }
                     try { p.WaitForExit(800); } catch { }
                 }
@@ -640,6 +654,12 @@ public static class FfmpegService
 
     public static async Task<bool> ExtractThumbnailAsync(string ffmpeg, string input, string outputPath, double seekSeconds)
     {
+        string clean = null;
+        if (IsM4sInput(input))
+        {
+            int skip = FindMp4BoxStart(input);
+            if (skip > 0) { try { clean = MakeCleanM4sCopy(input, skip); input = clean; } catch { clean = null; } }
+        }
         try
         {
             string vf = "scale=352:204:force_original_aspect_ratio=decrease,pad=352:204:(ow-iw)/2:(oh-ih)/2:black";
@@ -676,11 +696,73 @@ public static class FfmpegService
         {
             return false;
         }
+        finally
+        {
+            if (clean != null) TryDelete(clean);
+        }
+    }
+
+    // 保存当前画面原分辨率截图（JPG/PNG 都支持，不缩放）
+    public static async Task<bool> ExtractSnapshotAsync(string ffmpeg, string input, string outputPath, double seekSeconds)
+    {
+        string clean = null;
+        if (IsM4sInput(input))
+        {
+            int skip = FindMp4BoxStart(input);
+            if (skip > 0) { try { clean = MakeCleanM4sCopy(input, skip); input = clean; } catch { clean = null; } }
+        }
+        try
+        {
+            string ext = Path.GetExtension(outputPath).ToLowerInvariant();
+            string quality = ext == ".png" ? "" : " -q:v 2";
+            string args = "-hide_banner -loglevel error -y " +
+                          (seekSeconds > 0.05 ? "-ss " + seekSeconds.ToString("0.###", Inv) + " " : "") +
+                          "-i " + Quote(input) + " -frames:v 1" + quality + " " + Quote(outputPath);
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var p = Process.Start(psi);
+            if (p == null) return false;
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            using var cts = new CancellationTokenSource(30000);
+            try
+            {
+                await p.WaitForExitAsync(cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                return false;
+            }
+            await Task.WhenAll(outTask, errTask).ConfigureAwait(false);
+            return p.ExitCode == 0 && File.Exists(outputPath) && new FileInfo(outputPath).Length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (clean != null) TryDelete(clean);
+        }
     }
 
     // 把指定时间段抽成 jpg 帧序列，供片段预览轮播；返回按序排序后的帧文件列表
     public static async Task<List<string>> ExtractFrameSequenceAsync(string ffmpeg, string input, double start, double length, double fps, int outWidth, string outDir)
     {
+        string clean = null;
+        if (IsM4sInput(input))
+        {
+            int skip = FindMp4BoxStart(input);
+            if (skip > 0) { try { clean = MakeCleanM4sCopy(input, skip); input = clean; } catch { clean = null; } }
+        }
         try
         {
             Directory.CreateDirectory(outDir);
@@ -725,9 +807,37 @@ public static class FfmpegService
         {
             return new List<string>();
         }
+        finally
+        {
+            if (clean != null) TryDelete(clean);
+        }
     }
 
     public static async Task<VideoInfo> ProbeAsync(string ffmpeg, string path)
+    {
+        if (!File.Exists(path)) throw new FileNotFoundException("视频文件不存在：" + path);
+        if (IsM4sInput(path))
+        {
+            int skip = FindMp4BoxStart(path);
+            if (skip > 0)
+            {
+                string clean = MakeCleanM4sCopy(path, skip);
+                try
+                {
+                    var r = await ProbeCoreAsync(ffmpeg, clean).ConfigureAwait(false);
+                    // 对外还是报用户原来那个 m4s 文件的名字和大小
+                    r.Path = path;
+                    r.FileName = Path.GetFileName(path);
+                    r.SizeBytes = new FileInfo(path).Length;
+                    return r;
+                }
+                finally { TryDelete(clean); }
+            }
+        }
+        return await ProbeCoreAsync(ffmpeg, path).ConfigureAwait(false);
+    }
+
+    private static async Task<VideoInfo> ProbeCoreAsync(string ffmpeg, string path)
     {
         if (!File.Exists(path)) throw new FileNotFoundException("视频文件不存在：" + path);
         string args = "-hide_banner -i " + Quote(path);
@@ -1463,6 +1573,10 @@ public static class FfmpegService
         if (o.Threads > 0) sb.Append(" -threads ").Append(o.Threads);
         if (!isMp3) foreach (var a in plan.VideoArgs) sb.Append(' ').Append(Arg(a));
         bool hasAudio = o.Info != null && o.Info.HasAudio;
+        // 源视频本身没有音轨时，选了音频增强/音效/音量/MP3 不能悄悄跳过——直接说清楚
+        if (!hasAudio && !isGif &&
+            (isMp3 || o.Audio != AudioMode.Off || o.AudioPreset > 0 || Math.Abs(o.AudioVolume - 50) > 0.05))
+            throw new InvalidOperationException("这个视频没有声音，音频超分、音效预设和音量调节做不了；把「音频超分」和音效改回「关闭 / 原声」再处理。");
         string baseAf = o.Audio switch
         {
             AudioMode.Lossless => BuildAudioFilter(96000),
@@ -1495,12 +1609,12 @@ public static class FfmpegService
         }
         else if (isAviAudio)
         {
-            if (!string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
+            if (hasAudio && !string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
             sb.Append(" -c:a libmp3lame -b:a 320k");
         }
         else if (isWebmAudio)
         {
-            if (!string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
+            if (hasAudio && !string.IsNullOrEmpty(af)) sb.Append(" -af ").Append(Quote(af));
             sb.Append(" -c:a libopus -b:a 320k");
         }
         else if (hasAudio && !isGif)
@@ -1523,6 +1637,90 @@ public static class FfmpegService
         if (o.LimitSeconds > 0.01) sb.Append(" -t ").Append(o.LimitSeconds.ToString("0.###", Inv));
         sb.Append(' ').Append(Quote(o.OutputPath));
         return sb.ToString();
+    }
+
+    /// <summary>是不是 B站缓存的 m4s 分片（.m4s）：走「视频分片 + 音频分片直接合成 MP4」，不跑滤镜也不重压。</summary>
+    public static bool IsM4sInput(string path) =>
+        !string.IsNullOrWhiteSpace(path) && string.Equals(Path.GetExtension(path), ".m4s", StringComparison.OrdinalIgnoreCase);
+
+    // B站缓存的 m4s 开头常带几个垃圾字节（实测是 9 个 '0'），ffmpeg 会报 Invalid data 打不开。
+    // 找到真正 mp4 盒子（ftyp）的起点，把前面的垃圾剥掉就能正常读；正常文件返回 0。
+    public static int FindMp4BoxStart(string path)
+    {
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var buf = new byte[256];
+            int n = fs.Read(buf, 0, buf.Length);
+            for (int i = 4; i + 4 <= n; i++)
+            {
+                if (buf[i] == (byte)'f' && buf[i + 1] == (byte)'t' && buf[i + 2] == (byte)'y' && buf[i + 3] == (byte)'p')
+                {
+                    uint size = ((uint)buf[i - 4] << 24) | ((uint)buf[i - 3] << 16) | ((uint)buf[i - 2] << 8) | buf[i - 1];
+                    if (size >= 8 && size <= 4096) return i - 4;
+                }
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    // 只判断这个 m4s 是不是「纯音频分片」（B站缓存的音频 m4s）：有音频流、没有画面流
+    public static async Task<bool> IsAudioOnlyM4sAsync(string ffmpeg, string path)
+    {
+        string clean = null;
+        try
+        {
+            string p = path;
+            int skip = FindMp4BoxStart(path);
+            if (skip > 0) { clean = MakeCleanM4sCopy(path, skip); p = clean; }
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                Arguments = "-hide_banner -i " + Quote(p),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            using var proc = Process.Start(psi);
+            if (proc == null) return false;
+            var errTask = proc.StandardError.ReadToEndAsync();
+            var outTask = proc.StandardOutput.ReadToEndAsync();
+            using var cts = new CancellationTokenSource(20000);
+            try { await proc.WaitForExitAsync(cts.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { try { proc.Kill(true); } catch { } }
+            string text = (await errTask.ConfigureAwait(false)) + "\n" + (await outTask.ConfigureAwait(false));
+            bool audio = false, video = false;
+            foreach (var raw in text.Split('\n'))
+            {
+                string line = raw.TrimEnd('\r');
+                if (line.Contains("Stream #") && line.Contains("Audio:")) audio = true;
+                if (line.Contains("Stream #") && line.Contains("Video:") && !line.Contains("attached pic")) video = true;
+            }
+            return audio && !video;
+        }
+        catch { return false; }
+        finally { if (clean != null) TryDelete(clean); }
+    }
+
+    // 把 m4s 从真正 mp4 起点开始复制到临时文件（流式拷贝，不占内存），返回临时文件路径
+    private static string MakeCleanM4sCopy(string path, int skip)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "VideoStudio");
+        Directory.CreateDirectory(dir);
+        string dst = Path.Combine(dir, "m4s_" + Guid.NewGuid().ToString("N") + ".mp4");
+        using (var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        using (var output = new FileStream(dst, FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            src.Seek(skip, SeekOrigin.Begin);
+            var buf = new byte[4 * 1024 * 1024];
+            int r;
+            while ((r = src.Read(buf, 0, buf.Length)) > 0) output.Write(buf, 0, r);
+        }
+        return dst;
     }
 
     public static string BuildOutputPath(ProcessOptions o)
@@ -1592,15 +1790,60 @@ public static class FfmpegService
             o.OutputPath = BuildOutputPath(o);
         }
 
-        double duration = o.Info?.Duration ?? 0;
+        double baseDuration = o.Info?.Duration ?? 0;
         // 进度时长要扣掉自定义片段的起点，再按变速折算，不然进度条和剩余时间算不准
+        double duration = baseDuration;
         if (o.StartSeconds > 0.01 && duration > 0) duration -= o.StartSeconds;
         if (o.LimitSeconds > 0.01 && duration > 0) duration = Math.Min(duration, o.LimitSeconds);
         if (Math.Abs(o.Speed - 1.0) > 0.01 && duration > 0) duration /= Math.Clamp(o.Speed, 0.5, 2.0);
         if (duration <= 0) duration = 0;
 
+        // m4s 分片：没勾任何效果时直接把画面和声音原样装进 MP4，不重新压制；
+        // 勾了黑白/模糊/放大/补帧/剪辑等效果就走正常滤镜编码，先把分片重新封装成临时 MP4 再处理
+        string m4sTemp = null;
+        if (IsM4sInput(o.InputPath))
+        {
+            bool wantsEffects = o.GrayStyle != GrayStyle.Off
+                || (o.Blur != BlurMode.Off && o.BlurStrength > 0)
+                || o.Upscale || o.FpsEnabled || o.Hdr != HdrMode.Off
+                || o.Audio != AudioMode.Off || o.AudioPreset > 0 || Math.Abs(o.AudioVolume - 50) > 0.05
+                || HasClips(o)
+                || o.StartSeconds > 0.01 || o.LimitSeconds > 0.01
+                || o.Rotation != 0 || o.FlipH || o.FlipV || o.CropScale < 0.99
+                || Math.Abs(o.Speed - 1.0) > 0.01 || o.Reverse
+                || !string.IsNullOrWhiteSpace(o.SubtitleText)
+                || !string.IsNullOrWhiteSpace(o.WatermarkPath);
+            if (!wantsEffects)
+                return await RunM4sRemuxAsync(ffmpeg, o, duration, onProgress, onLog, ct).ConfigureAwait(false);
+            m4sTemp = await PrepareM4sForProcessAsync(ffmpeg, o, onLog, ct).ConfigureAwait(false);
+            o.InputPath = m4sTemp;
+        }
+
+        // 多段剪辑：先按保留的片段剪出来拼成临时 MP4，再交给后面的滤镜/放大/补帧流程
+        string clipsTemp = null;
+        if (HasClips(o))
+        {
+            var segs = NormalizeClips(o.Clips, baseDuration > 0 ? baseDuration : double.MaxValue);
+            if (segs.Count > 0)
+            {
+                double clipTotal = 0;
+                foreach (var s in segs) clipTotal += Math.Max(0, s.End - s.Start);
+                clipsTemp = await RunPreCutAsync(ffmpeg, o, segs, clipTotal, onProgress, onLog, ct).ConfigureAwait(false);
+                o.InputPath = clipsTemp;
+                o.Clips = new List<ClipSegment>();
+                baseDuration = clipTotal;
+                duration = baseDuration;
+                if (o.StartSeconds > 0.01 && duration > 0) duration -= o.StartSeconds;
+                if (o.LimitSeconds > 0.01 && duration > 0) duration = Math.Min(duration, o.LimitSeconds);
+                if (Math.Abs(o.Speed - 1.0) > 0.01 && duration > 0) duration /= Math.Clamp(o.Speed, 0.5, 2.0);
+                if (duration <= 0) duration = 0;
+            }
+        }
+
         bool retried = false;
         Exception lastError = null;
+        try
+        {
         for (int attempt = 0; attempt < 2; attempt++)
         {
             bool forceCpu = attempt > 0;
@@ -1667,6 +1910,295 @@ public static class FfmpegService
         TryDelete(o.OutputPath);
         lock (CurrentLock) { _currentOutput = null; _currentProcess = null; }
         throw lastError ?? new InvalidOperationException("视频处理失败。");
+        }
+        finally
+        {
+            if (m4sTemp != null) TryDelete(m4sTemp);
+            if (clipsTemp != null) TryDelete(clipsTemp);
+        }
+    }
+
+    public static bool HasClips(ProcessOptions o)
+    {
+        if (o?.Clips == null || o.Clips.Count == 0) return false;
+        double dur = o.Info?.Duration ?? 0;
+        if (o.Clips.Count == 1)
+        {
+            var c = o.Clips[0];
+            if (c.Start <= 0.05 && (dur <= 0 || c.End >= dur - 0.05)) return false; // 整段原片不算剪辑
+        }
+        return true;
+    }
+
+    public static List<ClipSegment> NormalizeClips(IEnumerable<ClipSegment> clips, double duration)
+    {
+        var res = new List<ClipSegment>();
+        if (clips == null) return res;
+        foreach (var c in clips)
+        {
+            if (c == null) continue;
+            double s = Math.Max(0, c.Start);
+            double e = c.End;
+            if (duration > 0 && duration < double.MaxValue) e = Math.Min(e, duration);
+            if (e - s > 0.05) res.Add(new ClipSegment { Start = s, End = e });
+        }
+        return res;
+    }
+
+    // 多段剪辑：trim + atrim 每段，再按列表顺序 concat 成一个临时 MP4
+    private static async Task<string> RunPreCutAsync(string ffmpeg, ProcessOptions o, List<ClipSegment> segs,
+        double totalDuration, Action<ProgressInfo> onProgress, Action<string> onLog, CancellationToken ct)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "VideoStudio");
+        Directory.CreateDirectory(dir);
+        string dst = Path.Combine(dir, "edit_" + Guid.NewGuid().ToString("N") + ".mp4");
+        bool hasAudio = o.Info != null && o.Info.HasAudio;
+        var parts = new StringBuilder();
+        var labels = new StringBuilder();
+        for (int i = 0; i < segs.Count; i++)
+        {
+            string s = segs[i].Start.ToString("0.###", CultureInfo.InvariantCulture);
+            string e = segs[i].End.ToString("0.###", CultureInfo.InvariantCulture);
+            // concat 要求每段的画面、声音成对挨着：v0,a0,v1,a1…
+            parts.Append($"[0:v]trim=start={s}:end={e},setpts=PTS-STARTPTS[v{i}];");
+            labels.Append($"[v{i}]");
+            if (hasAudio)
+            {
+                parts.Append($"[0:a]atrim=start={s}:end={e},asetpts=PTS-STARTPTS[a{i}];");
+                labels.Append($"[a{i}]");
+            }
+        }
+        string fc;
+        if (hasAudio)
+            fc = parts.ToString() + labels + $"concat=n={segs.Count}:v=1:a=1[vout][aout]";
+        else
+            fc = parts.ToString() + labels + $"concat=n={segs.Count}:v=1:a=0[vout]";
+
+        var args = new StringBuilder();
+        args.Append("-hide_banner -nostdin -y -progress pipe:1 -nostats -i ").Append(Quote(o.InputPath));
+        args.Append(" -filter_complex ").Append(Quote(fc));
+        args.Append(" -map [vout]");
+        if (hasAudio) args.Append(" -map [aout]");
+        args.Append(" -c:v libx264 -preset veryfast -crf 18 -pix_fmt yuv420p");
+        if (hasAudio) args.Append(" -c:a aac -b:a 192k");
+        args.Append(" -movflags +faststart ").Append(Quote(dst));
+
+        onLog?.Invoke($"剪辑：保留 {segs.Count} 段，先剪出来拼接（共 {totalDuration:0.###} 秒）…");
+        var run = await RunOnceAsync(ffmpeg, args.ToString(), totalDuration, onProgress, onLog, ct).ConfigureAwait(false);
+        bool ok = run.ExitCode == 0 && File.Exists(dst) && new FileInfo(dst).Length > 1024;
+        if (!ok)
+        {
+            TryDelete(dst);
+            throw new InvalidOperationException("剪辑拼接失败：" + Tail(run.StdErr, 10));
+        }
+        return dst;
+    }
+
+    // 带效果的 m4s：把画面分片和同目录音频分片原样重新封装成临时 MP4，交给正常滤镜编码流程
+    private static async Task<string> PrepareM4sForProcessAsync(string ffmpeg, ProcessOptions o, Action<string> onLog, CancellationToken ct)
+    {
+        string audio = "";
+        if (!string.IsNullOrWhiteSpace(o.M4sAudioPath) && File.Exists(o.M4sAudioPath) &&
+            !string.Equals(Path.GetFullPath(o.M4sAudioPath), Path.GetFullPath(o.InputPath), StringComparison.OrdinalIgnoreCase))
+            audio = o.M4sAudioPath;
+        if (audio.Length == 0 && !(o.Info != null && o.Info.HasAudio))
+        {
+            try
+            {
+                string adir = Path.GetDirectoryName(o.InputPath) ?? "";
+                string self = Path.GetFullPath(o.InputPath);
+                var cands = Directory.Exists(adir)
+                    ? Directory.GetFiles(adir, "*.m4s").Where(p => !string.Equals(Path.GetFullPath(p), self, StringComparison.OrdinalIgnoreCase)).ToArray()
+                    : Array.Empty<string>();
+                foreach (var f in cands)
+                {
+                    try { if (await IsAudioOnlyM4sAsync(ffmpeg, f).ConfigureAwait(false)) { audio = f; break; } }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        string cleanMain = null, cleanAudio = null;
+        try
+        {
+            string mainFf = o.InputPath;
+            int skipMain = FindMp4BoxStart(mainFf);
+            if (skipMain > 0) { cleanMain = MakeCleanM4sCopy(mainFf, skipMain); mainFf = cleanMain; }
+            string audioFf = "";
+            if (audio.Length > 0)
+            {
+                audioFf = audio;
+                int skipAudio = FindMp4BoxStart(audioFf);
+                if (skipAudio > 0) { cleanAudio = MakeCleanM4sCopy(audioFf, skipAudio); audioFf = cleanAudio; }
+            }
+            string dir = Path.Combine(Path.GetTempPath(), "VideoStudio");
+            Directory.CreateDirectory(dir);
+            string dst = Path.Combine(dir, "m4s_src_" + Guid.NewGuid().ToString("N") + ".mp4");
+            var sb = new StringBuilder();
+            sb.Append("-hide_banner -nostdin -y -i ").Append(Quote(mainFf));
+            if (audioFf.Length > 0)
+            {
+                sb.Append(" -i ").Append(Quote(audioFf));
+                sb.Append(" -map 0:v:0? -map 1:a:0? -c copy");
+            }
+            else
+            {
+                sb.Append(" -map 0:v:0? -map 0:a:0? -c copy");
+            }
+            sb.Append(" -f mp4 ").Append(Quote(dst));
+            onLog?.Invoke("m4s 分片先重新封装成临时 MP4，再套用所选效果…");
+            var psi = new ProcessStartInfo
+            {
+                FileName = ffmpeg,
+                Arguments = sb.ToString(),
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = Encoding.UTF8,
+                StandardErrorEncoding = Encoding.UTF8
+            };
+            using var p = Process.Start(psi);
+            if (p == null) throw new InvalidOperationException("m4s 分片处理失败：无法启动 FFmpeg。");
+            var outTask = p.StandardOutput.ReadToEndAsync();
+            var errTask = p.StandardError.ReadToEndAsync();
+            try { await p.WaitForExitAsync(ct).ConfigureAwait(false); }
+            catch (OperationCanceledException)
+            {
+                try { p.Kill(true); } catch { }
+                TryDelete(dst);
+                throw;
+            }
+            await Task.WhenAll(outTask, errTask).ConfigureAwait(false);
+            if (p.ExitCode != 0 || !File.Exists(dst) || new FileInfo(dst).Length < 1024)
+            {
+                TryDelete(dst);
+                throw new InvalidOperationException("m4s 分片处理失败：" + Tail(errTask.Result, 10));
+            }
+            if (audioFf.Length > 0 && o.Info != null) o.Info.HasAudio = true;
+            return dst;
+        }
+        finally
+        {
+            if (cleanMain != null) TryDelete(cleanMain);
+            if (cleanAudio != null) TryDelete(cleanAudio);
+        }
+    }
+
+    // B站缓存的 m4s 分片转 MP4：video.m4s 画面 + audio.m4s 声音，-c copy 原样装进 MP4，不重新压制、不掉画质
+    private static async Task<RunResult> RunM4sRemuxAsync(string ffmpeg, ProcessOptions o, double duration,
+        Action<ProgressInfo> onProgress, Action<string> onLog, CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        string audio = "";
+        if (!string.IsNullOrWhiteSpace(o.M4sAudioPath) && File.Exists(o.M4sAudioPath) &&
+            !string.Equals(Path.GetFullPath(o.M4sAudioPath), Path.GetFullPath(o.InputPath), StringComparison.OrdinalIgnoreCase))
+            audio = o.M4sAudioPath;
+        // 命令行模式没传音频分片时，也自动在同目录里找只有声音的那个 m4s（B站缓存的音频分片）
+        if (audio.Length == 0 && !(o.Info != null && o.Info.HasAudio))
+        {
+            try
+            {
+                string adir = Path.GetDirectoryName(o.InputPath) ?? "";
+                string self = Path.GetFullPath(o.InputPath);
+                var cands = Directory.Exists(adir)
+                    ? Directory.GetFiles(adir, "*.m4s").Where(p => !string.Equals(Path.GetFullPath(p), self, StringComparison.OrdinalIgnoreCase)).ToArray()
+                    : Array.Empty<string>();
+                foreach (var f in cands)
+                {
+                    try
+                    {
+                        if (await IsAudioOnlyM4sAsync(ffmpeg, f).ConfigureAwait(false)) { audio = f; break; }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        // B站的 m4s 往往带垃圾头，先剥掉复制到临时文件（流式拷贝），再交给 ffmpeg
+        string cleanMain = null, cleanAudio = null;
+        string mainFf = o.InputPath;
+        int skipMain = FindMp4BoxStart(mainFf);
+        if (skipMain > 0) { cleanMain = MakeCleanM4sCopy(mainFf, skipMain); mainFf = cleanMain; }
+        string audioFf = "";
+        if (audio.Length > 0)
+        {
+            audioFf = audio;
+            int skipAudio = FindMp4BoxStart(audioFf);
+            if (skipAudio > 0) { cleanAudio = MakeCleanM4sCopy(audioFf, skipAudio); audioFf = cleanAudio; }
+        }
+
+        var sb = new StringBuilder();
+        sb.Append("-hide_banner -nostdin -y -progress pipe:1 -nostats -i ").Append(Quote(mainFf));
+        if (audioFf.Length > 0)
+        {
+            sb.Append(" -i ").Append(Quote(audioFf));
+            sb.Append(" -map 0:v:0? -map 1:a:0? -c copy");
+        }
+        else
+        {
+            sb.Append(" -map 0:v:0? -map 0:a:0? -c copy");
+        }
+        sb.Append(" -movflags +faststart -f mp4 ").Append(Quote(o.OutputPath));
+        string args = sb.ToString();
+
+        onLog?.Invoke(audio.Length > 0
+            ? "m4s 合成 MP4：画面 " + Path.GetFileName(o.InputPath) + " + 声音 " + Path.GetFileName(audio) + "，原样装进去不重压"
+            : "m4s 合成 MP4：只有一路 " + Path.GetFileName(o.InputPath) + "，原样装进去不重压");
+        onLog?.Invoke("命令: " + ffmpeg + " " + args);
+
+        if (File.Exists(o.OutputPath))
+        {
+            try { File.Delete(o.OutputPath); } catch { }
+        }
+        lock (CurrentLock) { _currentOutput = o.OutputPath; _currentProcess = null; }
+        try
+        {
+            var run = await RunOnceAsync(ffmpeg, args, duration, onProgress, onLog, ct).ConfigureAwait(false);
+            bool success = run.ExitCode == 0 && File.Exists(o.OutputPath) && new FileInfo(o.OutputPath).Length > 1024;
+            if (!success)
+            {
+                string tail = Tail(run.StdErr, 14);
+                string message = $"m4s 合成 MP4 失败（退出码 {run.ExitCode}）。";
+                if (!string.IsNullOrWhiteSpace(tail)) message += "\n" + tail;
+                WriteLastLog(args, run.StdErr, message);
+                TryDelete(o.OutputPath);
+                lock (CurrentLock) { _currentOutput = null; _currentProcess = null; }
+                throw new InvalidOperationException(message);
+            }
+            sw.Stop();
+            WriteLastLog(args, run.StdErr, null);
+            lock (CurrentLock) { _currentOutput = null; _currentProcess = null; }
+            return new RunResult
+            {
+                OutputPath = o.OutputPath,
+                UsedQsv = false,
+                RetriedCpu = false,
+                Elapsed = sw.Elapsed,
+                Plan = new EncoderPlan
+                {
+                    OutWidth = o.Info?.Width ?? 0,
+                    OutHeight = o.Info?.Height ?? 0,
+                    FinalFps = o.Info?.Fps ?? 30,
+                    CodecName = "原样合成（不重压）",
+                    TargetBitrateKbps = 0
+                }
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            for (int i = 0; i < 6; i++) { TryDelete(o.OutputPath); if (!File.Exists(o.OutputPath)) break; Thread.Sleep(120); }
+            lock (CurrentLock) { _currentOutput = null; _currentProcess = null; }
+            CleanupTemp();
+            throw;
+        }
+        finally
+        {
+            if (cleanMain != null) TryDelete(cleanMain);
+            if (cleanAudio != null) TryDelete(cleanAudio);
+        }
     }
 
     private static async Task<(int ExitCode, string StdErr)> RunOnceAsync(string ffmpeg, string args, double duration,
